@@ -9,6 +9,7 @@ class GardenMixin:
     def _harvest_targets(self, s, cheap: Optional[bool] = None) -> List[Tuple[int, int, int]]:
         food_species = set(self._food_plan(s).values())
         hold = self._has_granters(s)
+        hunt = {sp for sp in self._variant_hunt_species(s) if self._stamp_wanted(s, sp)} if hold else set()
         out = []
         for tile_id, obj in s["garden"].items():
             if (obj or {}).get("objectType") != "plant":
@@ -25,6 +26,8 @@ class GardenMixin:
                     continue  # pet food; a Gold/Rainbow-stamped one is sold like any money crop
                 if hold and eco.base_price(sp) >= self.hold_min_base and not eco.has_growth_mutation(muts):
                     continue  # wait for a Gold/Rainbow stamp
+                if sp in hunt and not eco.has_growth_mutation(muts):
+                    continue  # Journal: wait for the stamp this species hasn't logged
                 value = eco.crop_value(sp, sl.get("size", 50), muts)
                 if cheap is not None and (value < self.cheap_crop_value) != cheap:
                     continue
@@ -105,6 +108,13 @@ class GardenMixin:
             cap = max(self.journal_tiles, 40) if self.journal_first_active else self.journal_tiles
             if todo and journal_now < cap:
                 return ("seed", todo[0])
+        # Journal: one tile of every logged species still missing a variant.
+        hunt = self._variant_hunt_species(s)
+        if hunt:
+            growing = {(o or {}).get("species") for o in s["garden"].values()}
+            todo = sorted(sp for sp in hunt if sp not in growing)
+            if todo:
+                return ("seed", todo[0])
         if len(self._egg_tiles(s)) < self.effective_egg_tiles:
             egg = self._choose_egg(s)
             if egg:
@@ -157,7 +167,34 @@ class GardenMixin:
         return planted > 0
 
     # --------------------------------------------------------------- upgrade
+    def _journal_room_candidates(self, s) -> List[int]:
+        """Journal-first with a full garden: dig the cheapest unstamped plants
+        so every variant-hunt species gets a tile."""
+        hunt = self._variant_hunt_species(s)
+        if not hunt or self._empty_tiles(s):
+            return []
+        growing = {(o or {}).get("species") for o in s["garden"].values()}
+        need = len([sp for sp in hunt if sp not in growing])
+        if not need:
+            return []
+        keep = hunt | set(self._food_plan(s).values()) | self._journal_wanted_species(s)
+        priced = []
+        for tile_id, obj in s["garden"].items():
+            if (obj or {}).get("objectType") != "plant" or obj.get("species") in keep:
+                continue
+            slots = [x for x in obj.get("slots") or [] if x]
+            if any(x.get("locked") or eco.has_growth_mutation(x.get("mutations")) for x in slots):
+                continue
+            value = sum(eco.crop_value(x.get("species"), x.get("size", 50), x.get("mutations")) for x in slots)
+            value += (eco.CROPS.get(obj.get("species")) or {}).get("seedPrice", 0)  # cost to replant
+            priced.append((value, int(tile_id)))
+        priced.sort()
+        return [t for _, t in priced[: min(need, self.upgrade_per_tick)]]
+
     def _upgrade_candidates(self, s) -> List[int]:
+        room = self._journal_room_candidates(s)
+        if room:
+            return room
         seeds = self._usable_seeds(s)
         if not seeds:
             return []
@@ -174,7 +211,7 @@ class GardenMixin:
             sp = obj.get("species")
             if sp in food or sp == best or eco.base_price(sp) >= self.hold_min_base:
                 continue
-            if sp in self._journal_wanted_species(s):
+            if sp in self._journal_wanted_species(s) or sp in self._variant_hunt_species(s):
                 continue  # let it ripen and get logged first
             if eco.planting_score(sp) * self.upgrade_factor > best_score:
                 continue
