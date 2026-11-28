@@ -31,6 +31,11 @@ class StorageMixin:
         for st in (s["data"].get("inventory") or {}).get("storages") or []:
             if st.get("decorId") == decor_id:
                 return st
+        # A placed building has no storages entry until something goes in.
+        placed = (s["data"].get("garden") or {}).get("boardwalkTileObjects") or {}
+        if any((o or {}).get("decorId") == decor_id for o in placed.values()):
+            base = ((eco.GAME.get("decor") or {}).get(decor_id) or {}).get("baseCapacitySlots")
+            return {"decorId": decor_id, "items": [], "capacitySlots": base or 10}
         return None
 
     @staticmethod
