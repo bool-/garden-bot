@@ -9,9 +9,10 @@ from .pets import PetsMixin
 from .selling import SellingMixin
 from .shopping import ShoppingMixin
 from .storage import StorageMixin
+from .binders import BindersMixin
 
 
-class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin):
+class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -269,7 +270,8 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         growing_unlogged = any((o or {}).get("species") in self._journal_wanted_species(s)
                                for o in s["garden"].values())
         done = not self._journal_wanted_species(s) and not unlogged_eggs and not growing_unlogged \
-            and not self._journal_targets(s) and not self._variant_hunt_species(s, any_focus=True)
+            and not self._journal_targets(s) and not self._variant_hunt_species(s, any_focus=True) \
+            and not any(self._ring_needs(s, t) for t in set(self._binder_rings(s, any_focus=True).values()))
         if done and not self._journal_done:
             self._log("journal: nothing left the bot can log, switching to profit")
         self._journal_done = done

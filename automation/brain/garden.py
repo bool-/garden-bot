@@ -10,6 +10,7 @@ class GardenMixin:
         food_species = set(self._food_plan(s).values())
         hold = self._has_granters(s)
         hunt = {sp for sp in self._variant_hunt_species(s) if self._stamp_wanted(s, sp)} if hold else set()
+        rings = self._binder_rings(s)
         out = []
         for tile_id, obj in s["garden"].items():
             if (obj or {}).get("objectType") != "plant":
@@ -28,6 +29,8 @@ class GardenMixin:
                     continue  # wait for a Gold/Rainbow stamp
                 if sp in hunt and not eco.has_growth_mutation(muts):
                     continue  # Journal: wait for the stamp this species hasn't logged
+                if int(tile_id) in rings and self._ring_species_wanted(s, int(tile_id)):
+                    continue  # Journal: next to a binder, waiting for its lunar weather
                 value = eco.crop_value(sp, sl.get("size", 50), muts)
                 if cheap is not None and (value < self.cheap_crop_value) != cheap:
                     continue
@@ -133,8 +136,11 @@ class GardenMixin:
         here = current_position(self.gs)
         empties.sort(key=lambda t: distance(here, tile_to_server(t, slot_index)) if here else t)
         planted = 0
+        rings = self._binder_rings(s)
+        empties.sort(key=lambda t: t not in rings)  # binder ring first
         for tile in empties[: random.randint(3, 8)]:
-            choice = self._choose_planting(s)
+            ring_sp = self._ring_choice(s, tile) if tile in rings else None
+            choice = ("seed", ring_sp) if ring_sp else self._choose_planting(s)
             if not choice:
                 break
             kind, species = choice
@@ -188,9 +194,12 @@ class GardenMixin:
         if not need:
             return []
         keep = hunt | set(self._food_plan(s).values()) | self._journal_wanted_species(s)
+        rings = self._binder_rings(s)
         priced = []
         for tile_id, obj in s["garden"].items():
             if (obj or {}).get("objectType") != "plant" or obj.get("species") in keep:
+                continue
+            if int(tile_id) in rings or self._protected_plant(obj):
                 continue
             slots = [x for x in obj.get("slots") or [] if x]
             if any(x.get("locked") or eco.has_growth_mutation(x.get("mutations")) for x in slots):
@@ -202,6 +211,9 @@ class GardenMixin:
         return [t for _, t in priced[: min(need, self.upgrade_per_tick)]]
 
     def _upgrade_candidates(self, s) -> List[int]:
+        ring = self._ring_dig_candidates(s)
+        if ring:
+            return ring[: self.upgrade_per_tick]
         room = self._journal_room_candidates(s)
         if room:
             return room
