@@ -18,6 +18,9 @@ eggs whose pets are missing from the Journal.
 from .common import *  # noqa: F401,F403
 
 
+WEATHER_VARIANTS = {"Wet", "Chilled", "Frozen", "Dawnlit", "Ambershine"}
+
+
 class JournalMixin:
     # ------------------------------------------------------------ reading
     @staticmethod
@@ -123,6 +126,167 @@ class JournalMixin:
             return set()
         produce = self._journal(s).get("produce") or {}
         return {sp for sp in self._usable_seeds(s) if sp not in produce}
+
+    def _variant_hunt_species(self, s, any_focus: bool = False) -> set:
+        """Journal-first: logged species whose seeds we hold but that still
+        lack a variant the team can produce (Normal, plus Gold/Rainbow when a
+        granter of that kind is on the team). One tile each is grown and its
+        crop held until stamped, so the stamp gets logged."""
+        if not ((any_focus or self.journal_first_active) and self._journal_active(s)):
+            return set()
+        # Weather (Rain, Snow, Dawn, Amber Moon) mutates any crop sitting in
+        # the garden, so those variants are worth a held tile too.
+        goal = self._variant_goal(s)
+        produce = self._journal(s).get("produce") or {}
+        return {sp for sp in self._usable_seeds(s)
+                if sp in produce and goal - self._logged_crop_variants(s, sp)}
+
+    def _variant_goal(self, s) -> set:
+        """Crop variants a held tile can still pick up: Normal, whatever the
+        team's stamping pets grant, and the weather mutations."""
+        goal = {"Normal"} | self._team_variants(s) | WEATHER_VARIANTS
+        # Crop Size Boost pets grow held crops toward size 100 (Max Weight).
+        if any(a.startswith("ProduceScaleBoost") or a == "SnowyCropSizeBoost"
+               for p in s["pets"] for a in (p or {}).get("abilities") or []):
+            goal.add("Max Weight")
+        return goal
+
+    @staticmethod
+    def _team_variants(s) -> set:
+        """Crop variants the active team's stamping pets can grant."""
+        out = set()
+        for p in s["pets"]:
+            for a in (p or {}).get("abilities") or []:
+                if a in eco.VARIANT_GRANTERS:
+                    out.add(eco.VARIANT_GRANTERS[a])
+        return out
+
+    def _missing_variant_counts(self, s) -> Dict[str, int]:
+        """variant -> how many logged species we hold seeds for still lack it."""
+        produce = self._journal(s).get("produce") or {}
+        counts: Dict[str, int] = {}
+        for sp in self._usable_seeds(s):
+            if sp not in produce:
+                continue
+            logged = self._logged_crop_variants(s, sp)
+            for v in set(eco.VARIANT_GRANTERS.values()) - logged:
+                counts[v] = counts.get(v, 0) + 1
+        return counts
+
+    def _journal_team(self, candidates: List[dict], counts: Dict[str, int], size: int,
+                      current: Optional[set] = None, fixed: Optional[List[dict]] = None) -> List[dict]:
+        """Greedy: each pick is the pet adding the most expected new variant
+        stamps per minute; a variant already covered by an earlier pick
+        counts half, so the team spreads across variants."""
+        probs = {n: ((eco.GAME.get("abilities") or {}).get(n) or {}).get("baseProbability") or 0 for n in eco.VARIANT_GRANTERS}
+        chosen, covered = [], {}
+        for p in fixed or []:  # locked team pets: their stamps already count
+            for a in p.get("abilities") or []:
+                if a in eco.VARIANT_GRANTERS:
+                    v = eco.VARIANT_GRANTERS[a]
+                    covered[v] = covered.get(v, 0) + 1
+        pool = list(candidates)
+        while pool and len(chosen) < size:
+            def gain(p):
+                g = 0.0
+                for a in p.get("abilities") or []:
+                    v = eco.VARIANT_GRANTERS.get(a)
+                    if v:
+                        g += probs.get(a, 0) * counts.get(v, 0) * (0.5 ** covered.get(v, 0))
+                # Ties: keep who is already on the team, then the money score.
+                return g + (1e-6 if p.get("id") in (current or ()) else 0) + eco.pet_score(p) * 1e-12
+            best = max(pool, key=gain)
+            if gain(best) <= 0 and chosen:
+                break
+            pool.remove(best)
+            chosen.append(best)
+            for a in best.get("abilities") or []:
+                if a in eco.VARIANT_GRANTERS:
+                    v = eco.VARIANT_GRANTERS[a]
+                    covered[v] = covered.get(v, 0) + 1
+        return chosen
+
+    def _stamp_wanted(self, s, species) -> bool:
+        """A ripe crop of this species should wait for a Gold/Rainbow stamp."""
+        if species not in self._variant_hunt_species(s):
+            return False
+        return bool((self._variant_goal(s) - {"Normal"}) - self._logged_crop_variants(s, species))
+
+    # ------------------------------------------------------------ potions
+    def _potion_targets(self, s) -> List[Tuple[str, str, int, int]]:
+        """(toolId, mutation, tile, slot index): one held potion per crop
+        species still missing that variant, on a crop with no mutation of
+        the same group (so nothing gets combined or replaced)."""
+        held = {i.get("toolId"): int(i.get("quantity", 1)) for i in s["items"]
+                if i.get("itemType") == "Tool" and i.get("toolId") in eco.POTION_MUTATIONS}
+        if not held:
+            return []
+        now = time.time()
+        self._potion_pending = {k: t for k, t in self._potion_pending.items() if now - t < 900}
+        out, used, dosed = [], {}, set()  # dosed: (tile, slot) given a potion this pass
+        for tool, mutation in eco.POTION_MUTATIONS.items():
+            if held.get(tool, 0) <= 0:
+                continue
+            group = (eco.MUTATIONS.get(mutation) or {}).get("group")
+            done_species = set()
+            for tile_id, obj in s["garden"].items():
+                if (obj or {}).get("objectType") != "plant":
+                    continue
+                for idx, sl in enumerate(obj.get("slots") or []):
+                    if not sl or used.get(tool, 0) >= held[tool]:
+                        continue
+                    if s["now"] < sl.get("endTime", 0):
+                        continue  # the server only takes potions on ripe crops
+                    sp = sl.get("species")
+                    if sp in done_species or (sp, mutation) in self._potion_pending:
+                        continue
+                    if (int(tile_id), idx) in dosed:
+                        continue
+                    if mutation in self._logged_crop_variants(s, sp):
+                        continue
+                    muts = sl.get("mutations") or []
+                    if any((eco.MUTATIONS.get(m) or {}).get("group") == group for m in muts):
+                        continue
+                    # The server addresses a crop by its slotId, not list position.
+                    out.append((tool, mutation, int(tile_id), sl.get("slotId", idx)))
+                    dosed.add((int(tile_id), idx))
+                    used[tool] = used.get(tool, 0) + 1
+                    done_species.add(sp)
+        return out
+
+    def _potions_wanted(self, s, tool: str) -> int:
+        """How many more of a potion the Journal could use."""
+        mutation = eco.POTION_MUTATIONS.get(tool)
+        if not mutation or not self.journal_first_active:
+            return 0
+        produce = self._journal(s).get("produce") or {}
+        missing = sum(1 for sp in produce if mutation not in self._logged_crop_variants(s, sp))
+        held = sum(int(i.get("quantity", 1)) for i in s["items"] if i.get("toolId") == tool)
+        return max(0, missing - held)
+
+    async def potion_step(self, s) -> bool:
+        if not (self.journal_potions and self._journal_active(s)):
+            return False
+        targets = self._potion_targets(s)
+        if not targets:
+            return False
+        slot_index = self.gs.get_user_slot_index()
+        here = current_position(self.gs)
+        targets.sort(key=lambda t: distance(here, tile_to_server(t[2], slot_index)) if here else t[2])
+        applied = []
+        for tool, mutation, tile, idx in targets[: random.randint(3, 6)]:
+            if not await walk_to_tile(self.client, self.gs, tile):
+                break
+            await self._select(s, tool)
+            await self.client.send_command({"type": "MutationPotion", "mutation": mutation,
+                                            "tileObjectIdx": tile, "growSlotIdx": idx})
+            sp = (s["garden"].get(str(tile)) or {}).get("species")
+            self._potion_pending[(sp, mutation)] = time.time()
+            applied.append(f"{sp} {mutation}")
+            await asyncio.sleep(random.uniform(0.6, 1.3))
+        if applied:
+            self._log("journal potion: " + ", ".join(applied))
+        return bool(applied)
 
     # ------------------------------------------------------------ targets
     def _journal_targets(self, s) -> List[Tuple[dict, str, List[str], Optional[int]]]:

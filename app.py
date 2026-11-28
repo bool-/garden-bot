@@ -49,7 +49,7 @@ def parse_args():
         help="Also run the remote control API (bind/port/token from bot_config.json 'remote')",
     )
     parser.add_argument(
-        "--remote", type=str, metavar="URL",
+        "--remote", type=str, metavar="URL", nargs="?", const="http://100.122.51.56:8765",
         help="Open only the window and control a bot running elsewhere, e.g. http://100.122.51.56:8765",
     )
     parser.add_argument("--token", type=str, help="Token for --remote (or GARDEN_BOT_TOKEN env var)")
@@ -187,6 +187,14 @@ def main():
         import os
 
         token = args.token or os.environ.get("GARDEN_BOT_TOKEN", "")
+        if not token:
+            try:
+                import json as _json
+                from utils.constants import CONFIG_FILE
+                with open(CONFIG_FILE, encoding="utf-8") as f:
+                    token = (_json.load(f).get("remote") or {}).get("token", "")
+            except Exception:
+                token = ""
         if not token:
             print("--remote needs --token or the GARDEN_BOT_TOKEN environment variable")
             return

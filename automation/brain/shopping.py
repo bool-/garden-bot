@@ -11,6 +11,8 @@ class ShoppingMixin:
         a Shovel if the account somehow has none."""
         if tool_id in self.tools_to_buy:
             return True
+        if self.journal_potions and tool_id in eco.POTION_MUTATIONS:
+            return self._potions_wanted(s, tool_id) > 0
         if tool_id == "Shovel":
             return not any(i.get("toolId") == "Shovel" for i in s["items"])
         return False
@@ -40,6 +42,12 @@ class ShoppingMixin:
     def _shopping_list(self, s) -> Dict[str, List[Tuple[dict, int]]]:
         wanted: Dict[str, List[Tuple[dict, int]]] = {}
         coins = s["coins"]
+        skip_seeds = self._never_buy_seeds(s)  # dead / siloed species
+        # Items that would take a new bag slot are skipped while the bag is
+        # nearly full; stacks the bag already holds still fill up.
+        free_slots = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
+        held = {i.get("species") or i.get("eggId") or i.get("toolId") or i.get("decorId")
+                for i in s["items"] if i.get("itemType") in ("Seed", "Egg", "Tool", "Decor")}
         for shop_key in self._shop_keys():
             if self.STALL_FOR.get(shop_key) not in eco.STALLS:
                 continue  # no stall for it on this map (e.g. Spooky out of season)
@@ -63,11 +71,26 @@ class ShoppingMixin:
                 if (shop_key, key) in self._unbuyable or (shop_key, restock) in self._bought_restocks:
                     continue
                 kind = entry.get("itemType")
+                if kind == "Seed" and key in skip_seeds:
+                    continue
+                if key not in held:
+                    if free_slots <= 0:
+                        continue
+                    free_slots -= 1
                 if (kind == "Seed" and eco.CROPS.get(key, {}).get("webUnavailable")) or (
                         kind == "Egg" and eco.EGGS.get(key, {}).get("webUnavailable")):
                     continue  # not sold to web clients; the server would reject it
                 price = (eco.CROPS.get(key, {}).get("seedPrice", 0) if kind == "Seed"
-                         else eco.EGGS.get(key, {}).get("price", 0) if kind == "Egg" else 0)
+                         else eco.EGGS.get(key, {}).get("price", 0) if kind == "Egg"
+                         else eco.POTION_COIN_PRICES.get(key, 0) if kind == "Tool" else 0)
+                if kind == "Tool" and key in eco.POTION_MUTATIONS:
+                    # Journal potions: only as many as species still need, and
+                    # never dipping into the coin reserve.
+                    left = min(left, self._potions_wanted(s, key))
+                    if price:
+                        left = min(left, max(0, int((coins - self.potion_coin_reserve) // price)))
+                    if left <= 0:
+                        continue
                 if price:
                     affordable = int((coins - self.min_coins) // price)
                     left = min(left, max(0, affordable))

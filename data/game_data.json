@@ -1875,8 +1875,8 @@
    }
   }
  },
- "build": "2082",
+ "build": "2222",
  "schema": 2,
- "extractedAt": 1795045553,
+ "extractedAt": 1795896671,
  "_source": "Extracted automatically from the magicgarden.gg web client by automation/gamedata.py. Do not hand-edit; it is rewritten on every new build."
 }

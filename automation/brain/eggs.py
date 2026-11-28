@@ -46,6 +46,25 @@ class EggsMixin:
             self._log(f"hatched {hatched} egg(s)")
         return hatched > 0
 
+    # Rough per-hatch odds for pet Journal variants (Gold matches the crop
+    # base chance; Max Weight is a guess at a top-of-range hatch size).
+    PET_VARIANT_ODDS = {"Normal": 0.98, "Gold": 0.01, "Rainbow": 0.001, "Max Weight": 0.02}
+
+    def _egg_journal_value(self, s, egg_id: str) -> float:
+        """Expected new pet Journal entries from hatching one egg."""
+        weights = (eco.EGGS.get(egg_id) or {}).get("weights") or {}
+        total = sum(weights.values()) or 1
+        value = 0.0
+        for species, w in weights.items():
+            info = eco.PETS.get(species) or {}
+            variants, abilities = self._logged_pet(s, species)
+            gain = sum(p for v, p in self.PET_VARIANT_ODDS.items() if v not in variants)
+            ab_w = info.get("abilityWeights") or {}
+            ab_total = sum(ab_w.values()) or 1
+            gain += sum(aw / ab_total for a, aw in ab_w.items() if a not in abilities)
+            value += (w / total) * gain
+        return value
+
     def _choose_egg(self, s) -> Optional[str]:
         """Most egg tiles hatch the fastest egg (every hatch is a Gold/Rainbow
         roll); a share hatches the biggest eggs owned, whose pets carry sell
@@ -62,8 +81,15 @@ class EggsMixin:
             return sum(v for k, v in w.items() if k not in logged_pets) / total
 
         journal = self._journal_active(s)
-        big = max(eggs, key=lambda e: (unlogged(e) > 0 and journal, eco.EGGS[e]["price"],
-                                       -eco.egg_hatch_seconds(e)))
+        if self.journal_first_active and journal:
+            # Journal-first: the egg whose hatch is expected to log the most.
+            scored = {e: self._egg_journal_value(s, e) for e in eggs}
+            big = max(eggs, key=lambda e: (scored[e], -eco.egg_hatch_seconds(e)))
+            if scored[big] <= 0:
+                big = fast
+        else:
+            big = max(eggs, key=lambda e: (unlogged(e) > 0 and journal, eco.EGGS[e]["price"],
+                                           -eco.egg_hatch_seconds(e)))
         if big != fast:
             growing = [o.get("eggId") for _, o in self._egg_tiles(s)]
             big_now = sum(1 for e in growing if e != fast)

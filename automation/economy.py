@@ -52,6 +52,19 @@ def reload() -> str:
 
 reload()
 GRANTER_ABILITIES = {"GoldGranter", "RainbowGranter"}
+# Every stamping ability and the crop mutation (Journal variant) it grants.
+# Mutation potions (client tool table): toolId -> granted crop mutation.
+POTION_MUTATIONS = {"GoldPotion": "Gold", "RainbowPotion": "Rainbow", "WetPotion": "Wet",
+                    "ChilledPotion": "Chilled", "FrozenPotion": "Frozen", "DawnlitPotion": "Dawnlit",
+                    "AmberlitPotion": "Ambershine", "ThunderstruckPotion": "Thunderstruck",
+                    "ThunderchargedPotion": "Thundercharged", "DawnchargedPotion": "Dawncharged",
+                    "AmberchargedPotion": "Ambercharged"}
+# Coin prices from the client tool table (others are event-shop or credits).
+POTION_COIN_PRICES = {"GoldPotion": 1_000_000_006, "ChilledPotion": 100_000, "FrozenPotion": 1_000_000}
+VARIANT_GRANTERS = {"GoldGranter": "Gold", "RainbowGranter": "Rainbow",
+                    "ThunderstruckGranter": "Thunderstruck", "SnowGranter": "Chilled",
+                    "FrostGranter": "Frozen", "DawnlitGranter": "Dawnlit",
+                    "AmberlitGranter": "Ambershine"}
 
 
 def size_multiplier(species: str, size) -> float:
