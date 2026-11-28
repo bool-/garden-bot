@@ -124,6 +124,31 @@ class JournalMixin:
         produce = self._journal(s).get("produce") or {}
         return {sp for sp in self._usable_seeds(s) if sp not in produce}
 
+    def _variant_hunt_species(self, s, any_focus: bool = False) -> set:
+        """Journal-first: logged species whose seeds we hold but that still
+        lack a variant the team can produce (Normal, plus Gold/Rainbow when a
+        granter of that kind is on the team). One tile each is grown and its
+        crop held until stamped, so the stamp gets logged."""
+        if not ((any_focus or self.journal_first_active) and self._journal_active(s)):
+            return set()
+        team = set()
+        for p in s["pets"]:
+            team |= set((p or {}).get("abilities") or [])
+        goal = {"Normal"}
+        if "GoldGranter" in team:
+            goal.add("Gold")
+        if "RainbowGranter" in team:
+            goal.add("Rainbow")
+        produce = self._journal(s).get("produce") or {}
+        return {sp for sp in self._usable_seeds(s)
+                if sp in produce and goal - self._logged_crop_variants(s, sp)}
+
+    def _stamp_wanted(self, s, species) -> bool:
+        """A ripe crop of this species should wait for a Gold/Rainbow stamp."""
+        if species not in self._variant_hunt_species(s):
+            return False
+        return bool({"Gold", "Rainbow"} - self._logged_crop_variants(s, species))
+
     # ------------------------------------------------------------ targets
     def _journal_targets(self, s) -> List[Tuple[dict, str, List[str], Optional[int]]]:
         """(target, species, new variants, tile-or-None); one target per new

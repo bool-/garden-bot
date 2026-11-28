@@ -258,7 +258,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         growing_unlogged = any((o or {}).get("species") in self._journal_wanted_species(s)
                                for o in s["garden"].values())
         done = not self._journal_wanted_species(s) and not unlogged_eggs and not growing_unlogged \
-            and not self._journal_targets(s)
+            and not self._journal_targets(s) and not self._variant_hunt_species(s, any_focus=True)
         if done and not self._journal_done:
             self._log("journal: nothing left the bot can log, switching to profit")
         self._journal_done = done
@@ -305,6 +305,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
             "egg_tiles": len(self._egg_tiles(s)),
             "goal": "journal" if self.journal_first_active else ("pets" if self.focus == "pets" else "profit"),
             "journal_crops": len((s["data"].get("journal") or {}).get("produce") or {}),
+            "journal_hunt_species": len(self._variant_hunt_species(s)),
             "journal_pets": len((s["data"].get("journal") or {}).get("pets") or {}),
             "journal_total_crops": len(eco.CROPS),
             "journal_total_pets": len(eco.PETS),
