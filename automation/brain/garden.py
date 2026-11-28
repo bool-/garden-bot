@@ -175,6 +175,16 @@ class GardenMixin:
             return []
         growing = {(o or {}).get("species") for o in s["garden"].values()}
         need = len([sp for sp in hunt if sp not in growing])
+        # Food tiles for the team count too (a swapped-in pet eats new crops).
+        planted: Dict[str, int] = {}
+        for o in s["garden"].values():
+            sp = (o or {}).get("species")
+            if sp:
+                planted[sp] = planted.get(sp, 0) + 1
+        food_need: Dict[str, int] = {}
+        for food in self._food_plan(s).values():
+            food_need[food] = food_need.get(food, 0) + self.food_tiles_per_pet
+        need += sum(max(0, n - planted.get(f, 0)) for f, n in food_need.items())
         if not need:
             return []
         keep = hunt | set(self._food_plan(s).values()) | self._journal_wanted_species(s)

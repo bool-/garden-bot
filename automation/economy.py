@@ -52,6 +52,11 @@ def reload() -> str:
 
 reload()
 GRANTER_ABILITIES = {"GoldGranter", "RainbowGranter"}
+# Every stamping ability and the crop mutation (Journal variant) it grants.
+VARIANT_GRANTERS = {"GoldGranter": "Gold", "RainbowGranter": "Rainbow",
+                    "ThunderstruckGranter": "Thunderstruck", "SnowGranter": "Chilled",
+                    "FrostGranter": "Frozen", "DawnlitGranter": "Dawnlit",
+                    "AmberlitGranter": "Ambershine"}
 
 
 def size_multiplier(species: str, size) -> float:
