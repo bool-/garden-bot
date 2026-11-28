@@ -28,7 +28,9 @@ class PetsMixin:
                     v = eco.crop_value(it["species"], it.get("size", 50), it.get("mutations"))
                     options.append((v, "inv", it, eco.has_growth_mutation(it.get("mutations"))))
             # 2) ripe diet crops in the garden (cheap ones only; never stamped ones)
-            for tile_id, obj in s["garden"].items():
+            #    A harvest needs a free bag slot, or the server rejects it.
+            bag_full = len(s["items"]) >= INVENTORY_CAPACITY
+            for tile_id, obj in ({} if bag_full else s["garden"]).items():
                 if (obj or {}).get("objectType") != "plant":
                     continue
                 for idx, sl in enumerate(obj.get("slots") or []):
