@@ -23,7 +23,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self.counters = collections.Counter()
         self.last_plan: Dict[str, Any] = {}
         self.requests = collections.deque()  # one-off actions queued by the UI ("sell", "shop")
-        self._pending_harvest = set()  # (tile, slotIndex) sent, not yet removed by server
+        self._pending_harvest = {}  # (tile, slotIndex) -> time sent, not yet removed by server
         self._bought_restocks = set()  # (shop, restockId) we already shopped
         self._original_pets = None  # ids of pets the account had when the bot started
         self._journal_pending = set()  # (species, variant) logged, not yet in server state
@@ -169,9 +169,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         data = slot.get("data") or {}
         inv = data.get("inventory") or {}
         if self._original_pets is None:
-            self._original_pets = {p.get("id") for p in (data.get("petSlots") or []) if p} | {
-                i.get("id") for i in (inv.get("items") or []) if i.get("itemType") == "Pet"
-            }
+            self._original_pets = self._load_original_pets(data, inv)
         return {
             "slot": slot,
             "data": data,
@@ -199,6 +197,28 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
             sp: q for sp, q in self._seed_counts(s).items()
             if q > 0 and sp not in s["locked"] and sp not in self.never_plant and sp in eco.CROPS
         }
+
+    @staticmethod
+    def _load_original_pets(data, inv) -> set:
+        """Pets the account had before the bot's first run. Saved once, so a
+        restart doesn't mark every pet the bot hatched as unsellable."""
+        try:
+            with open(STATE_FILE, encoding="utf-8") as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            state = {}
+        if "original_pets" in state:
+            return set(state["original_pets"])
+        pets = {p.get("id") for p in (data.get("petSlots") or []) if p} | {
+            i.get("id") for i in (inv.get("items") or []) if i.get("itemType") == "Pet"
+        }
+        state["original_pets"] = sorted(x for x in pets if x)
+        try:
+            with open(STATE_FILE, "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=2)
+        except OSError:
+            pass
+        return pets
 
     @staticmethod
     def _produce(s) -> List[dict]:
@@ -325,7 +345,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         await self.client.send_command(
             {"type": "HarvestCrop", "slot": tile, "slotsIndex": slot_index, "cropItemId": crop_id}
         )
-        self._pending_harvest.add((tile, slot_index))
+        self._pending_harvest[(tile, slot_index)] = time.time()
         s["held"] = crop_id
         return crop_id
 
@@ -335,13 +355,17 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         if not s:
             return False
         # Forget pending harvests the server has now removed or regrown.
-        still = set()
-        for tile, idx in self._pending_harvest:
+        # A harvest the server rejected (full bag) leaves the crop ripe; retry
+        # it after a while instead of skipping that tile forever.
+        still = {}
+        for (tile, idx), sent in self._pending_harvest.items():
+            if time.time() - sent > PENDING_HARVEST_TTL_S:
+                continue
             obj = s["garden"].get(str(tile))
             sl = ((obj or {}).get("slots") or [None] * (idx + 1))
             sl = sl[idx] if idx < len(sl) else None
             if sl and s["now"] >= sl.get("endTime", 0):
-                still.add((tile, idx))
+                still[(tile, idx)] = sent
         self._pending_harvest = still
 
         self._log_rejections()
