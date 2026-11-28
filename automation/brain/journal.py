@@ -197,6 +197,79 @@ class JournalMixin:
             return False
         return bool(self._team_variants(s) - self._logged_crop_variants(s, species))
 
+    # ------------------------------------------------------------ potions
+    def _potion_targets(self, s) -> List[Tuple[str, str, int, int]]:
+        """(toolId, mutation, tile, slot index): one held potion per crop
+        species still missing that variant, on a crop with no mutation of
+        the same group (so nothing gets combined or replaced)."""
+        held = {i.get("toolId"): int(i.get("quantity", 1)) for i in s["items"]
+                if i.get("itemType") == "Tool" and i.get("toolId") in eco.POTION_MUTATIONS}
+        if not held:
+            return []
+        now = time.time()
+        self._potion_pending = {k: t for k, t in self._potion_pending.items() if now - t < 900}
+        out, used, dosed = [], {}, set()  # dosed: (tile, slot) given a potion this pass
+        for tool, mutation in eco.POTION_MUTATIONS.items():
+            if held.get(tool, 0) <= 0:
+                continue
+            group = (eco.MUTATIONS.get(mutation) or {}).get("group")
+            done_species = set()
+            for tile_id, obj in s["garden"].items():
+                if (obj or {}).get("objectType") != "plant":
+                    continue
+                for idx, sl in enumerate(obj.get("slots") or []):
+                    if not sl or used.get(tool, 0) >= held[tool]:
+                        continue
+                    sp = sl.get("species")
+                    if sp in done_species or (sp, mutation) in self._potion_pending:
+                        continue
+                    if (int(tile_id), idx) in dosed:
+                        continue
+                    if mutation in self._logged_crop_variants(s, sp):
+                        continue
+                    muts = sl.get("mutations") or []
+                    if any((eco.MUTATIONS.get(m) or {}).get("group") == group for m in muts):
+                        continue
+                    out.append((tool, mutation, int(tile_id), idx))
+                    dosed.add((int(tile_id), idx))
+                    used[tool] = used.get(tool, 0) + 1
+                    done_species.add(sp)
+        return out
+
+    def _potions_wanted(self, s, tool: str) -> int:
+        """How many more of a potion the Journal could use."""
+        mutation = eco.POTION_MUTATIONS.get(tool)
+        if not mutation or not self.journal_first_active:
+            return 0
+        produce = self._journal(s).get("produce") or {}
+        missing = sum(1 for sp in produce if mutation not in self._logged_crop_variants(s, sp))
+        held = sum(int(i.get("quantity", 1)) for i in s["items"] if i.get("toolId") == tool)
+        return max(0, missing - held)
+
+    async def potion_step(self, s) -> bool:
+        if not (self.journal_potions and self._journal_active(s)):
+            return False
+        targets = self._potion_targets(s)
+        if not targets:
+            return False
+        slot_index = self.gs.get_user_slot_index()
+        here = current_position(self.gs)
+        targets.sort(key=lambda t: distance(here, tile_to_server(t[2], slot_index)) if here else t[2])
+        applied = []
+        for tool, mutation, tile, idx in targets[: random.randint(3, 6)]:
+            if not await walk_to_tile(self.client, self.gs, tile):
+                break
+            await self._select(s, tool)
+            await self.client.send_command({"type": "MutationPotion", "mutation": mutation,
+                                            "tileObjectIdx": tile, "growSlotIdx": idx})
+            sp = ((s["garden"].get(str(tile)) or {}).get("slots") or [{}])[idx].get("species")
+            self._potion_pending[(sp, mutation)] = time.time()
+            applied.append(f"{sp} {mutation}")
+            await asyncio.sleep(random.uniform(0.6, 1.3))
+        if applied:
+            self._log("journal potion: " + ", ".join(applied))
+        return bool(applied)
+
     # ------------------------------------------------------------ targets
     def _journal_targets(self, s) -> List[Tuple[dict, str, List[str], Optional[int]]]:
         """(target, species, new variants, tile-or-None); one target per new
