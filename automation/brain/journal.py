@@ -230,7 +230,8 @@ class JournalMixin:
                     muts = sl.get("mutations") or []
                     if any((eco.MUTATIONS.get(m) or {}).get("group") == group for m in muts):
                         continue
-                    out.append((tool, mutation, int(tile_id), idx))
+                    # The server addresses a crop by its slotId, not list position.
+                    out.append((tool, mutation, int(tile_id), sl.get("slotId", idx)))
                     dosed.add((int(tile_id), idx))
                     used[tool] = used.get(tool, 0) + 1
                     done_species.add(sp)
@@ -262,7 +263,7 @@ class JournalMixin:
             await self._select(s, tool)
             await self.client.send_command({"type": "MutationPotion", "mutation": mutation,
                                             "tileObjectIdx": tile, "growSlotIdx": idx})
-            sp = ((s["garden"].get(str(tile)) or {}).get("slots") or [{}])[idx].get("species")
+            sp = (s["garden"].get(str(tile)) or {}).get("species")
             self._potion_pending[(sp, mutation)] = time.time()
             applied.append(f"{sp} {mutation}")
             await asyncio.sleep(random.uniform(0.6, 1.3))
