@@ -8,9 +8,10 @@ from .journal import JournalMixin
 from .pets import PetsMixin
 from .selling import SellingMixin
 from .shopping import ShoppingMixin
+from .storage import StorageMixin
 
 
-class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin):
+class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -32,7 +33,10 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._journal_done = False
         self._camera_accepted = False
         self._data_build = str(eco.GAME.get("build"))
-        self._unbuyable = self._load_unbuyable()  # (shop, item key) the server rejected
+        self._unbuyable = self._load_unbuyable()
+        self._silo_tried_at = 0.0
+        self._silo_bad_tiles = set()
+        self._silo_last_place = None  # (shop, item key) the server rejected
 
     # ------------------------------------------------------------- settings
     # Every setting the UI can edit: config key -> (attribute, type).
@@ -60,6 +64,8 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "journal_tiles": ("journal_tiles", int),
         "focus": ("focus", str),
         "buy_event_shops": ("buy_event_shops", bool),
+        "use_seed_silo": ("use_seed_silo", bool),
+        "hutch_best_per_species": ("hutch_best_per_species", bool),
     }
     DEFAULTS = {
         "min_coins_to_keep": 0, "buy_shops": ["seed", "egg"], "hold_for_gold_min_base_price": 100_000,
@@ -68,6 +74,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "big_egg_share": 0.25, "cheap_crop_value": 10_000, "never_hatch": [], "sell_original_pets": False,
         "spare_granters_to_keep": 2, "sell_pets_when_count": 4, "upgrade_when_better_by": 10,
         "upgrades_per_tick": 3, "journal": True, "journal_tiles": 6, "focus": "journal_then_profit", "buy_event_shops": True,
+        "use_seed_silo": False, "hutch_best_per_species": False,
     }
 
     def _apply_cfg(self, cfg: Dict[str, Any]):
@@ -383,11 +390,13 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "sell_pets_step": "selling pets", "hatch_step": "hatching eggs",
                  "harvest_valuable_step": "harvesting", "plant_step": "planting",
                  "upgrade_step": "upgrading tiles", "harvest_cheap_step": "harvesting cheap crops",
-                 "journal_step": "logging journal", "camera_step": "getting the Camera"}
+                 "journal_step": "logging journal", "camera_step": "getting the Camera",
+                 "hutch_step": "filling the hutch", "silo_step": "storing seeds"}
         if await self._handle_requests(s):
             return True
         steps = [self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step,
-                 self.shop_if_restocked, self.sell_if_needed, self.sell_pets_step, self.hatch_step,
+                 self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step,
+                 self.sell_pets_step, self.hatch_step,
                  self.harvest_valuable_step, self.plant_step, self.upgrade_step,
                  self.harvest_cheap_step]
         if len(s["items"]) >= INVENTORY_CAPACITY:
