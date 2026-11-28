@@ -144,7 +144,12 @@ class JournalMixin:
     def _variant_goal(self, s) -> set:
         """Crop variants a held tile can still pick up: Normal, whatever the
         team's stamping pets grant, and the weather mutations."""
-        return {"Normal"} | self._team_variants(s) | WEATHER_VARIANTS
+        goal = {"Normal"} | self._team_variants(s) | WEATHER_VARIANTS
+        # Crop Size Boost pets grow held crops toward size 100 (Max Weight).
+        if any(a.startswith("ProduceScaleBoost") or a == "SnowyCropSizeBoost"
+               for p in s["pets"] for a in (p or {}).get("abilities") or []):
+            goal.add("Max Weight")
+        return goal
 
     @staticmethod
     def _team_variants(s) -> set:
@@ -205,7 +210,7 @@ class JournalMixin:
         """A ripe crop of this species should wait for a Gold/Rainbow stamp."""
         if species not in self._variant_hunt_species(s):
             return False
-        return bool((self._team_variants(s) | WEATHER_VARIANTS) - self._logged_crop_variants(s, species))
+        return bool((self._variant_goal(s) - {"Normal"}) - self._logged_crop_variants(s, species))
 
     # ------------------------------------------------------------ potions
     def _potion_targets(self, s) -> List[Tuple[str, str, int, int]]:
