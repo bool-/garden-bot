@@ -18,6 +18,9 @@ eggs whose pets are missing from the Journal.
 from .common import *  # noqa: F401,F403
 
 
+WEATHER_VARIANTS = {"Wet", "Chilled", "Frozen", "Dawnlit", "Ambershine"}
+
+
 class JournalMixin:
     # ------------------------------------------------------------ reading
     @staticmethod
@@ -131,10 +134,17 @@ class JournalMixin:
         crop held until stamped, so the stamp gets logged."""
         if not ((any_focus or self.journal_first_active) and self._journal_active(s)):
             return set()
-        goal = {"Normal"} | self._team_variants(s)
+        # Weather (Rain, Snow, Dawn, Amber Moon) mutates any crop sitting in
+        # the garden, so those variants are worth a held tile too.
+        goal = self._variant_goal(s)
         produce = self._journal(s).get("produce") or {}
         return {sp for sp in self._usable_seeds(s)
                 if sp in produce and goal - self._logged_crop_variants(s, sp)}
+
+    def _variant_goal(self, s) -> set:
+        """Crop variants a held tile can still pick up: Normal, whatever the
+        team's stamping pets grant, and the weather mutations."""
+        return {"Normal"} | self._team_variants(s) | WEATHER_VARIANTS
 
     @staticmethod
     def _team_variants(s) -> set:
@@ -195,7 +205,7 @@ class JournalMixin:
         """A ripe crop of this species should wait for a Gold/Rainbow stamp."""
         if species not in self._variant_hunt_species(s):
             return False
-        return bool(self._team_variants(s) - self._logged_crop_variants(s, species))
+        return bool((self._team_variants(s) | WEATHER_VARIANTS) - self._logged_crop_variants(s, species))
 
     # ------------------------------------------------------------ potions
     def _potion_targets(self, s) -> List[Tuple[str, str, int, int]]:
