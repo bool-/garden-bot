@@ -131,23 +131,71 @@ class JournalMixin:
         crop held until stamped, so the stamp gets logged."""
         if not ((any_focus or self.journal_first_active) and self._journal_active(s)):
             return set()
-        team = set()
-        for p in s["pets"]:
-            team |= set((p or {}).get("abilities") or [])
-        goal = {"Normal"}
-        if "GoldGranter" in team:
-            goal.add("Gold")
-        if "RainbowGranter" in team:
-            goal.add("Rainbow")
+        goal = {"Normal"} | self._team_variants(s)
         produce = self._journal(s).get("produce") or {}
         return {sp for sp in self._usable_seeds(s)
                 if sp in produce and goal - self._logged_crop_variants(s, sp)}
+
+    @staticmethod
+    def _team_variants(s) -> set:
+        """Crop variants the active team's stamping pets can grant."""
+        out = set()
+        for p in s["pets"]:
+            for a in (p or {}).get("abilities") or []:
+                if a in eco.VARIANT_GRANTERS:
+                    out.add(eco.VARIANT_GRANTERS[a])
+        return out
+
+    def _missing_variant_counts(self, s) -> Dict[str, int]:
+        """variant -> how many logged species we hold seeds for still lack it."""
+        produce = self._journal(s).get("produce") or {}
+        counts: Dict[str, int] = {}
+        for sp in self._usable_seeds(s):
+            if sp not in produce:
+                continue
+            logged = self._logged_crop_variants(s, sp)
+            for v in set(eco.VARIANT_GRANTERS.values()) - logged:
+                counts[v] = counts.get(v, 0) + 1
+        return counts
+
+    def _journal_team(self, candidates: List[dict], counts: Dict[str, int], size: int,
+                      current: Optional[set] = None, fixed: Optional[List[dict]] = None) -> List[dict]:
+        """Greedy: each pick is the pet adding the most expected new variant
+        stamps per minute; a variant already covered by an earlier pick
+        counts half, so the team spreads across variants."""
+        probs = {n: ((eco.GAME.get("abilities") or {}).get(n) or {}).get("baseProbability") or 0 for n in eco.VARIANT_GRANTERS}
+        chosen, covered = [], {}
+        for p in fixed or []:  # locked team pets: their stamps already count
+            for a in p.get("abilities") or []:
+                if a in eco.VARIANT_GRANTERS:
+                    v = eco.VARIANT_GRANTERS[a]
+                    covered[v] = covered.get(v, 0) + 1
+        pool = list(candidates)
+        while pool and len(chosen) < size:
+            def gain(p):
+                g = 0.0
+                for a in p.get("abilities") or []:
+                    v = eco.VARIANT_GRANTERS.get(a)
+                    if v:
+                        g += probs.get(a, 0) * counts.get(v, 0) * (0.5 ** covered.get(v, 0))
+                # Ties: keep who is already on the team, then the money score.
+                return g + (1e-6 if p.get("id") in (current or ()) else 0) + eco.pet_score(p) * 1e-12
+            best = max(pool, key=gain)
+            if gain(best) <= 0 and chosen:
+                break
+            pool.remove(best)
+            chosen.append(best)
+            for a in best.get("abilities") or []:
+                if a in eco.VARIANT_GRANTERS:
+                    v = eco.VARIANT_GRANTERS[a]
+                    covered[v] = covered.get(v, 0) + 1
+        return chosen
 
     def _stamp_wanted(self, s, species) -> bool:
         """A ripe crop of this species should wait for a Gold/Rainbow stamp."""
         if species not in self._variant_hunt_species(s):
             return False
-        return bool({"Gold", "Rainbow"} - self._logged_crop_variants(s, species))
+        return bool(self._team_variants(s) - self._logged_crop_variants(s, species))
 
     # ------------------------------------------------------------ targets
     def _journal_targets(self, s) -> List[Tuple[dict, str, List[str], Optional[int]]]:

@@ -88,6 +88,8 @@ class PetsMixin:
         bag = self._inventory_pets(s)
         if not active or not bag:
             return False
+        if self.journal_first_active and self._journal_active(s):
+            return await self._journal_team_step(s, active, bag)
         best_new = max(bag, key=eco.pet_score)
         worst = min(active, key=eco.pet_score)
         if eco.pet_score(best_new) <= eco.pet_score(worst) * 1.05:
@@ -98,6 +100,24 @@ class PetsMixin:
         self._log(
             f"team: swapped in {self._pet_label(best_new)} for {self._pet_label(worst)}"
         )
+        await asyncio.sleep(random.uniform(1.0, 2.0))
+        return True
+
+    async def _journal_team_step(self, s, active, bag) -> bool:
+        """Journal-first: field the stamping pets that log the most variants."""
+        counts = self._missing_variant_counts(s)
+        locked_active = [p for p in s["pets"] if p and p.get("id") in s["locked"]]
+        size = len([p for p in s["pets"] if p]) - len(locked_active)
+        want = self._journal_team(active + bag, counts, size, {p["id"] for p in active}, locked_active)
+        want_ids = {p["id"] for p in want}
+        bag_ids = {p["id"] for p in bag}
+        incoming = [p for p in want if p["id"] in bag_ids]
+        outgoing = [p for p in active if p["id"] not in want_ids]
+        if not incoming or not outgoing:
+            return False
+        new, old = incoming[0], min(outgoing, key=eco.pet_score)
+        await self.client.send_command({"type": "SwapPet", "petSlotId": old["id"], "petInventoryId": new["id"]})
+        self._log(f"team (journal): swapped in {self._pet_label(new)} for {self._pet_label(old)}")
         await asyncio.sleep(random.uniform(1.0, 2.0))
         return True
 
