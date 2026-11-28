@@ -72,10 +72,19 @@ class StorageMixin:
             if self._decor_in_bag(s, SILO):
                 return await self._place_silo(s)
             return await self._buy_silo(s)
+        stored = [i for i in silo.get("items") or [] if i.get("itemType") == "Seed"]
+        back = self._silo_wanted_back(s, stored)
+        if back:
+            await go_home(self.client, self.gs)
+            await asyncio.sleep(random.uniform(0.6, 1.4))
+            for sp in back:
+                await self.client.send_command({"type": "MoveItem", "from": SILO, "to": "inventory", "itemId": sp})
+                await asyncio.sleep(random.uniform(0.4, 1.0))
+            self._log(f"silo: took back {', '.join(back)} (Journal still wants them)")
+            return True
         dead = self._dead_seeds(s)
         if not dead:
             return False
-        stored = [i for i in silo.get("items") or [] if i.get("itemType") == "Seed"]
         room = int(silo.get("capacitySlots") or 0) - len(stored)
         if room <= 0:
             return False
@@ -87,6 +96,16 @@ class StorageMixin:
             await asyncio.sleep(random.uniform(0.4, 1.0))
         self._log(f"silo: stored {len(moves)} seed stack(s): {', '.join(moves)}")
         return True
+
+    def _silo_wanted_back(self, s, stored) -> List[str]:
+        """Stored seed species the Journal hunt wants again, as bag room allows."""
+        if not (self.journal_first_active and self._journal_active(s)):
+            return []
+        free = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
+        goal = self._variant_goal(s)
+        want = [i.get("species") for i in stored
+                if goal - self._logged_crop_variants(s, i.get("species"))]
+        return want[: max(0, free)]
 
     async def _buy_silo(self, s) -> bool:
         if time.time() - self._silo_tried_at < 600:
