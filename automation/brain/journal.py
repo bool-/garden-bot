@@ -220,6 +220,8 @@ class JournalMixin:
                 for idx, sl in enumerate(obj.get("slots") or []):
                     if not sl or used.get(tool, 0) >= held[tool]:
                         continue
+                    if s["now"] < sl.get("endTime", 0):
+                        continue  # the server only takes potions on ripe crops
                     sp = sl.get("species")
                     if sp in done_species or (sp, mutation) in self._potion_pending:
                         continue
