@@ -132,7 +132,7 @@ class PetsMixin:
         active = [p for p in s["pets"] if p]
         floor = min((eco.pet_score(p) for p in active), default=0)
         spares = sorted((p for p in bag if eco.is_granter(p)), key=eco.pet_score, reverse=True)
-        keep = {p["id"] for p in spares[: self.spare_granters]}
+        keep = {p["id"] for p in spares[: self.spare_granters]} | self._hutch_reserved(s)
         out = []
         for p in bag:
             if p["id"] in keep:

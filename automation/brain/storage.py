@@ -1,0 +1,182 @@
+"""Storage buildings: the Seed Silo and the Pet Hutch.
+
+Seed Silo (bought once with magic dust, placed on the boardwalk) holds seed
+stacks the bot will never plant again: species already in the Journal, not
+hunted for a variant, not pet food, and not one of the two best seeds. The
+shop stops buying those species, so the bag stays clear for harvests.
+
+Pet Hutch keeps the best pet of every species that isn't on the team. A
+better one swaps the hutched one out (MoveItem with evictionItemId), and the
+evicted pet goes back to the bag to be sold like any spare. Pets the account
+had before the bot ever ran are never evicted.
+
+Client schema (MoveItem): {from: "inventory" | decorId, to: "inventory" |
+decorId, itemId, quantity?, beforeItemId?, evictionItemId?}; seed stacks are
+keyed by species, pets by id. PlaceDecor: {tileType: "Boardwalk",
+localTileIndex, decorId, rotation}.
+"""
+
+from .common import *  # noqa: F401,F403
+
+SILO = "SeedSilo"
+HUTCH = "PetHutch"
+SILO_DUST_PRICE = 10_000
+BOARDWALK_TILES = 76  # 23 x 12 border plus the middle column
+
+
+class StorageMixin:
+    # ------------------------------------------------------------- reading
+    @staticmethod
+    def _storage(s, decor_id) -> Optional[dict]:
+        for st in (s["data"].get("inventory") or {}).get("storages") or []:
+            if st.get("decorId") == decor_id:
+                return st
+        return None
+
+    @staticmethod
+    def _decor_in_bag(s, decor_id) -> bool:
+        return any(i.get("itemType") == "Decor" and i.get("decorId") == decor_id for i in s["items"])
+
+    def _dead_seeds(self, s) -> Dict[str, float]:
+        """species -> planting score, for seeds the bot will never plant."""
+        seeds = self._usable_seeds(s)
+        if not seeds:
+            return {}
+        produce = (s["data"].get("journal") or {}).get("produce") or {}
+        # Beyond food, Journal tiles and eggs the bot only plants its best
+        # seed; keep the top two so the money field never runs dry.
+        best = set(sorted(seeds, key=eco.planting_score, reverse=True)[:2])
+        keep = (best | set(self._food_plan(s).values()) | self._journal_wanted_species(s)
+                | self._variant_hunt_species(s, any_focus=True))
+        return {sp: eco.planting_score(sp) for sp in seeds if sp not in keep and sp in produce}
+
+    def _never_buy_seeds(self, s) -> set:
+        """Seed species the shop should skip: dead ones and ones in the silo."""
+        if not self.use_seed_silo:
+            return set()
+        silo = self._storage(s, SILO)
+        stored = {i.get("species") for i in (silo or {}).get("items") or [] if i.get("itemType") == "Seed"}
+        return stored | set(self._dead_seeds(s))
+
+    # ------------------------------------------------------------- seed silo
+    async def silo_step(self, s) -> bool:
+        if not self.use_seed_silo:
+            return False
+        silo = self._storage(s, SILO)
+        if silo is None:
+            if self._decor_in_bag(s, SILO):
+                return await self._place_silo(s)
+            return await self._buy_silo(s)
+        dead = self._dead_seeds(s)
+        if not dead:
+            return False
+        stored = [i for i in silo.get("items") or [] if i.get("itemType") == "Seed"]
+        room = int(silo.get("capacitySlots") or 0) - len(stored)
+        if room <= 0:
+            return False
+        moves = sorted(dead, key=lambda sp: dead[sp])[:room]
+        await go_home(self.client, self.gs)
+        await asyncio.sleep(random.uniform(0.6, 1.4))  # open the silo
+        for sp in moves:
+            await self.client.send_command({"type": "MoveItem", "from": "inventory", "to": SILO, "itemId": sp})
+            await asyncio.sleep(random.uniform(0.4, 1.0))
+        self._log(f"silo: stored {len(moves)} seed stack(s): {', '.join(moves)}")
+        return True
+
+    async def _buy_silo(self, s) -> bool:
+        if time.time() - self._silo_tried_at < 600:
+            return False
+        if int(s["data"].get("magicDustCount") or 0) < SILO_DUST_PRICE:
+            return False
+        tool = s["shops"].get("tool") or {}
+        if not any((e or {}).get("decorId") == SILO for e in tool.get("inventory") or []):
+            return False
+        self._silo_tried_at = time.time()
+        stand = eco.STALLS["tool"]["stand"]
+        seed_stand = eco.STALLS["seed"]["stand"]
+        await teleport(self.client, self.gs, random.randint(*seed_stand["x"]), random.randint(*seed_stand["y"]))
+        await walk_to(self.client, self.gs, random.randint(*stand["x"]), random.randint(*stand["y"]))
+        await self._send({"scopePath": SCOPE, "type": "SetPlayerInteraction", "interaction": "tool"})
+        await asyncio.sleep(random.uniform(1.2, 2.5))
+        await self.client.send_command({"type": "PurchaseShopItem", "shop": "tool", "viewMode": "grid",
+                                        "item": {"itemType": "Decor", "decorId": SILO}})
+        await asyncio.sleep(random.uniform(0.8, 1.6))
+        await self._send({"scopePath": SCOPE, "type": "SetPlayerInteraction", "interaction": None})
+        self._log(f"silo: bought a Seed Silo for {SILO_DUST_PRICE:,} magic dust")
+        await go_home(self.client, self.gs)
+        return True
+
+    async def _place_silo(self, s) -> bool:
+        used = {int(t) for t, o in ((s["data"].get("garden") or {}).get("boardwalkTileObjects") or {}).items() if o}
+        free = [i for i in range(BOARDWALK_TILES) if i not in used and i not in self._silo_bad_tiles]
+        if not free:
+            return False
+        if self._silo_last_place is not None:
+            # Last attempt didn't stick (silo still in the bag): skip that tile.
+            if time.time() - self._silo_last_place[1] < 20:
+                return False
+            self._silo_bad_tiles.add(self._silo_last_place[0])
+            free = [i for i in free if i != self._silo_last_place[0]] or free
+        tile = free[0]
+        await go_home(self.client, self.gs)
+        item = next(i for i in s["items"] if i.get("itemType") == "Decor" and i.get("decorId") == SILO)
+        await self._select(s, item.get("id") or SILO)
+        await self.client.send_command({"type": "PlaceDecor", "tileType": "Boardwalk",
+                                        "localTileIndex": tile, "decorId": SILO, "rotation": 0})
+        self._silo_last_place = (tile, time.time())
+        self._log(f"silo: placing the Seed Silo on boardwalk tile {tile}")
+        await asyncio.sleep(random.uniform(0.8, 1.5))
+        return True
+
+    # ------------------------------------------------------------- pet hutch
+    def _hutch_plan(self, s) -> Optional[Tuple[dict, Optional[dict]]]:
+        """(bag pet to hutch, hutched pet it replaces or None)."""
+        if not self.hutch_best_per_species:
+            return None
+        hutch = self._storage(s, HUTCH)
+        if hutch is None:
+            return None
+        stored = [i for i in hutch.get("items") or [] if i.get("itemType") == "Pet"]
+        room = int(hutch.get("capacitySlots") or 0) - len(stored)
+        originals = self._original_pets or set()
+        rank = lambda p: (eco.pet_score(p), float(p.get("targetScale") or 0))  # noqa: E731
+        for p in sorted(self._inventory_pets(s), key=rank, reverse=True):
+            sp = p.get("petSpecies")
+            same = [h for h in stored if h.get("petSpecies") == sp]
+            if not same:
+                if room > 0:
+                    return p, None
+                continue
+            if any(h.get("id") in originals or h.get("id") in s["locked"] for h in same):
+                continue  # the account's own or favorited pet of this species stays
+            worst = min(same, key=rank)
+            if rank(p) > rank(worst):
+                return p, worst
+        return None
+
+    def _hutch_reserved(self, s) -> set:
+        """Bag pets about to go into the hutch (not for sale)."""
+        plan = self._hutch_plan(s)
+        out = set()
+        while plan and len(out) < 50:
+            out.add(plan[0]["id"])
+            s2 = dict(s)
+            s2["items"] = [i for i in s["items"] if i.get("id") not in out]
+            plan = self._hutch_plan(s2)
+        return out
+
+    async def hutch_step(self, s) -> bool:
+        plan = self._hutch_plan(s)
+        if not plan:
+            return False
+        pet, evict = plan
+        await go_home(self.client, self.gs)
+        await asyncio.sleep(random.uniform(0.6, 1.4))
+        cmd = {"type": "MoveItem", "from": "inventory", "to": HUTCH, "itemId": pet["id"]}
+        if evict:
+            cmd["evictionItemId"] = evict["id"]
+        await self.client.send_command(cmd)
+        label = self._pet_label(pet)
+        self._log(f"hutch: stored {label}" + (f" in place of {self._pet_label(evict)}" if evict else ""))
+        await asyncio.sleep(random.uniform(0.5, 1.2))
+        return True
