@@ -385,10 +385,16 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "journal_step": "logging journal", "camera_step": "getting the Camera"}
         if await self._handle_requests(s):
             return True
-        for step in (self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step,
-                     self.shop_if_restocked, self.sell_if_needed, self.sell_pets_step, self.hatch_step,
-                     self.harvest_valuable_step, self.plant_step, self.upgrade_step,
-                     self.harvest_cheap_step):
+        steps = [self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step,
+                 self.shop_if_restocked, self.sell_if_needed, self.sell_pets_step, self.hatch_step,
+                 self.harvest_valuable_step, self.plant_step, self.upgrade_step,
+                 self.harvest_cheap_step]
+        if len(s["items"]) >= INVENTORY_CAPACITY:
+            # Full bag: every harvest (pet food included) is rejected until
+            # something is sold, so make room first.
+            steps = [self.sell_pets_step, self.sell_if_needed] + [
+                x for x in steps if x not in (self.sell_pets_step, self.sell_if_needed)]
+        for step in steps:
             self.action = names.get(step.__name__, step.__name__)
             if await step(s):
                 self.counters[self.action] += 1
