@@ -34,6 +34,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._camera_accepted = False
         self._data_build = str(eco.GAME.get("build"))
         self._unbuyable = self._load_unbuyable()
+        self._potion_pending = {}  # (species, mutation) -> time a potion was used
         self._silo_tried_at = 0.0
         self._silo_bad_tiles = set()
         self._silo_last_place = None  # (shop, item key) the server rejected
@@ -66,6 +67,8 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "buy_event_shops": ("buy_event_shops", bool),
         "use_seed_silo": ("use_seed_silo", bool),
         "hutch_best_per_species": ("hutch_best_per_species", bool),
+        "journal_potions": ("journal_potions", bool),
+        "potion_coin_reserve": ("potion_coin_reserve", int),
     }
     DEFAULTS = {
         "min_coins_to_keep": 0, "buy_shops": ["seed", "egg"], "hold_for_gold_min_base_price": 100_000,
@@ -75,6 +78,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "spare_granters_to_keep": 2, "sell_pets_when_count": 4, "upgrade_when_better_by": 10,
         "upgrades_per_tick": 3, "journal": True, "journal_tiles": 6, "focus": "journal_then_profit", "buy_event_shops": True,
         "use_seed_silo": False, "hutch_best_per_species": False,
+        "journal_potions": False, "potion_coin_reserve": 20_000_000_000,
     }
 
     def _apply_cfg(self, cfg: Dict[str, Any]):
@@ -391,10 +395,11 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "harvest_valuable_step": "harvesting", "plant_step": "planting",
                  "upgrade_step": "upgrading tiles", "harvest_cheap_step": "harvesting cheap crops",
                  "journal_step": "logging journal", "camera_step": "getting the Camera",
-                 "hutch_step": "filling the hutch", "silo_step": "storing seeds"}
+                 "hutch_step": "filling the hutch", "silo_step": "storing seeds",
+                 "potion_step": "using journal potions"}
         if await self._handle_requests(s):
             return True
-        steps = [self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step,
+        steps = [self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.potion_step,
                  self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step,
                  self.sell_pets_step, self.hatch_step,
                  self.harvest_valuable_step, self.plant_step, self.upgrade_step,
