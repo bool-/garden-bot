@@ -40,6 +40,11 @@ class ShoppingMixin:
     def _shopping_list(self, s) -> Dict[str, List[Tuple[dict, int]]]:
         wanted: Dict[str, List[Tuple[dict, int]]] = {}
         coins = s["coins"]
+        # Items that would take a new bag slot are skipped while the bag is
+        # nearly full; stacks the bag already holds still fill up.
+        free_slots = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
+        held = {i.get("species") or i.get("eggId") or i.get("toolId") or i.get("decorId")
+                for i in s["items"] if i.get("itemType") in ("Seed", "Egg", "Tool", "Decor")}
         for shop_key in self._shop_keys():
             if self.STALL_FOR.get(shop_key) not in eco.STALLS:
                 continue  # no stall for it on this map (e.g. Spooky out of season)
@@ -63,6 +68,10 @@ class ShoppingMixin:
                 if (shop_key, key) in self._unbuyable or (shop_key, restock) in self._bought_restocks:
                     continue
                 kind = entry.get("itemType")
+                if key not in held:
+                    if free_slots <= 0:
+                        continue
+                    free_slots -= 1
                 if (kind == "Seed" and eco.CROPS.get(key, {}).get("webUnavailable")) or (
                         kind == "Egg" and eco.EGGS.get(key, {}).get("webUnavailable")):
                     continue  # not sold to web clients; the server would reject it
