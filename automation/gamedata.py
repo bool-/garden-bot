@@ -56,24 +56,41 @@ def current_build(room: str) -> Optional[str]:
 def _crawl(room: str) -> Dict[str, str]:
     """Every JS chunk reachable from the room page's entry script."""
     html = _get(f"{SITE}/r/{room}", room, "text/html")
-    entries = re.findall(r'src="(/version/[^"]+?/assets/[\w.-]+\.js)"', html)
+    # Entry scripts live under /version/<build>/assets/ or (since build ~2200)
+    # /runtime-assets/assets/, plus an import map that renames chunks.
+    entries = re.findall(r'<script[^>]*\ssrc="(/[^"]+?\.js)"', html)
+    imap = re.search(r'<script type="importmap">(.*?)</script>', html, re.S)
+    if imap:
+        try:
+            entries += list((json.loads(imap.group(1)).get("imports") or {}).values())
+        except ValueError:
+            pass
+    entries = [e for e in entries if e.startswith("/")]
     if not entries:
         raise RuntimeError("no entry scripts on the room page")
-    base = SITE + entries[-1].rsplit("/", 1)[0] + "/"
-    queue = [e.rsplit("/", 1)[1] for e in entries]
-    seen: Dict[str, str] = {}
+    queue = [SITE + e for e in entries]
+    seen: Dict[str, str] = {}  # chunk file name -> source
+    fetched = set()
     while queue and len(seen) < MAX_CHUNKS:
-        name = queue.pop()
-        if name in seen:
+        url = queue.pop()
+        if url in fetched:
             continue
+        fetched.add(url)
         try:
-            body = _get(base + name, room)
+            body = _get(url, room)
         except Exception:
             continue
-        seen[name] = body
-        for dep in re.findall(r"""["'`](?:\./|assets/)([\w.-]+\.js)["'`]""", body):
-            if dep not in seen:
-                queue.append(dep)
+        seen[url.rsplit("/", 1)[1]] = body
+        folder = url.rsplit("/", 1)[0] + "/"
+        for dep in re.findall(r"""["'`]((?:/|\./|assets/)[\w./-]*?[\w.-]+\.js)["'`]""", body):
+            if dep.startswith("/"):
+                nxt = SITE + dep
+            elif dep.startswith("./"):
+                nxt = folder + dep[2:]
+            else:  # "assets/x.js" relative to the version root
+                nxt = folder.rsplit("/assets/", 1)[0] + "/" + dep
+            if nxt not in fetched:
+                queue.append(nxt)
     return seen
 
 
