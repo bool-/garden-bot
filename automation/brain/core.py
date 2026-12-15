@@ -356,8 +356,14 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         if not await walk_to_tile(self.client, self.gs, tile):
             return None
         crop_id = str(uuid.uuid4())
+        # The server addresses a grow slot by its slotId, which stops matching
+        # the list position once earlier slots have been harvested.
+        slots = ((s.get("garden") or {}).get(str(tile)) or {}).get("slots") or []
+        slot_id = slot_index
+        if 0 <= slot_index < len(slots):
+            slot_id = slots[slot_index].get("slotId", slot_index)
         await self.client.send_command(
-            {"type": "HarvestCrop", "slot": tile, "slotsIndex": slot_index, "cropItemId": crop_id}
+            {"type": "HarvestCrop", "slot": tile, "slotsIndex": slot_id, "cropItemId": crop_id}
         )
         self._pending_harvest[(tile, slot_index)] = time.time()
         s["held"] = crop_id
