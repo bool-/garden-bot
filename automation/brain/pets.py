@@ -92,8 +92,9 @@ class PetsMixin:
         if not active or not bag:
             return [], []
         if self.journal_first_active and self._journal_active(s):
-            # Journal-first: field the stamping pets that log the most variants.
-            counts = self._missing_variant_counts(s)
+            # Journal-first: field the stamping pets that log the most variants
+            # (only stamps that can still land on a crop count).
+            counts = self._missing_variant_counts(s, landable=True)
             locked_active = [p for p in s["pets"] if p and p.get("id") in s["locked"]]
             want = self._journal_team(active + bag, counts, len(active), {p["id"] for p in active}, locked_active)
             want_ids = {p["id"] for p in want}
