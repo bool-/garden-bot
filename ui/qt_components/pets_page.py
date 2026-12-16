@@ -125,8 +125,10 @@ class PetsPage(Page):
                 Cell(f"{float(pet.get('targetScale') or 1):.2f}", mono=True, right=True),
                 Cell(full_number(eco.pet_score(pet)), mono=True, right=True),
                 Cell(what, C.TEXT_SECONDARY),
-                Cell("", data=(None if what in ("Locked in game", "Brain disabled") else
-                               "Swap in" if what in ("Kept, original pet", "Spare granter", "Kept, better than the team")
+                Cell("", data=(None if what in ("Locked in game", "Brain disabled", "-") else
+                               "Swap in" if (what.startswith("Spare") or what in (
+                                   "Kept, original pet", "Going to the hutch", "Not in the Journal yet",
+                                   "Kept, better than the team"))
                                else "Keep")),
             ])
         changed = self.bench.set_rows(rows, empty="No pets in the bag")

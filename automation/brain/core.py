@@ -398,9 +398,17 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         except Exception as e:
             print(f"[brain] journal goal check failed: {e!r}")
         try:
-            self.last_plan = self._summarize(s)
+            plan = self._summarize(s)
         except Exception:
-            pass
+            plan = None
+        if plan is not None:
+            # Bench labels come from the brain's own keep policy (the UI used
+            # to mirror an old copy). Own try: a bug here must not freeze the plan.
+            try:
+                plan["bench"] = self._bench_plan(s)
+            except Exception as e:
+                print(f"[brain] bench plan failed: {e!r}")
+            self.last_plan = plan
         names = {"care_for_pets": "feeding pets", "improve_team_step": "improving team",
                  "shop_if_restocked": "shopping", "sell_if_needed": "selling",
                  "sell_pets_step": "selling pets", "hatch_step": "hatching eggs",
