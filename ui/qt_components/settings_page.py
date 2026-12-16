@@ -67,7 +67,7 @@ GROUPS = [
     ]),
     ("Pets", "Team changes and selling.", [
         ("num", "spare_granters_to_keep", "Spare granters to keep",
-         "Gold/Rainbow pets kept on the bench", 1, 0, 10, _plain, 1),
+         "Per stamp: this many Gold and this many Rainbow pets stay on the bench", 1, 0, 10, _plain, 1),
         ("toggle", "sell_original_pets", "Sell pets I had before the bot", "Off keeps them on the bench forever"),
     ]),
     ("Journal", "Each variant is logged once. Needs a Camera.", [

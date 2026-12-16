@@ -82,42 +82,48 @@ class PetsMixin:
     def _inventory_pets(self, s) -> List[dict]:
         return [i for i in s["items"] if i.get("itemType") == "Pet" and i.get("id") not in s["locked"]]
 
-    async def improve_team_step(self, s) -> bool:
-        """Swap a better pet from the bag into the active team."""
+    def _team_plan(self, s) -> Tuple[List[dict], List[dict]]:
+        """(bag pets the team step will field, team pets they replace), best
+        swap first. The one place that decides team swaps: improve_team_step
+        executes it and _bench_plan labels from it. Favorited team pets are
+        pinned and never part of it."""
         active = [p for p in s["pets"] if p and p.get("id") not in s["locked"]]
         bag = self._inventory_pets(s)
         if not active or not bag:
-            return False
+            return [], []
         if self.journal_first_active and self._journal_active(s):
-            return await self._journal_team_step(s, active, bag)
-        best_new = max(bag, key=eco.pet_score)
-        worst = min(active, key=eco.pet_score)
-        if eco.pet_score(best_new) <= eco.pet_score(worst) * 1.05:
-            return False
-        await self.client.send_command(
-            {"type": "SwapPet", "petSlotId": worst["id"], "petInventoryId": best_new["id"]}
-        )
-        self._log(
-            f"team: swapped in {self._pet_label(best_new)} for {self._pet_label(worst)}"
-        )
-        await asyncio.sleep(random.uniform(1.0, 2.0))
-        return True
+            # Journal-first: field the stamping pets that log the most variants.
+            counts = self._missing_variant_counts(s)
+            locked_active = [p for p in s["pets"] if p and p.get("id") in s["locked"]]
+            want = self._journal_team(active + bag, counts, len(active), {p["id"] for p in active}, locked_active)
+            want_ids = {p["id"] for p in want}
+            bag_ids = {p["id"] for p in bag}
+            incoming = [p for p in want if p["id"] in bag_ids]
+            outgoing = sorted((p for p in active if p["id"] not in want_ids), key=eco.pet_score)
+            n = min(len(incoming), len(outgoing))
+            return incoming[:n], outgoing[:n]
+        # Profit: the best bag pet replaces the worst unpinned team pet while
+        # it is better by more than 5%.
+        team = sorted(active, key=eco.pet_score)
+        pool = sorted(bag, key=eco.pet_score, reverse=True)
+        incoming, outgoing = [], []
+        while pool and team and eco.pet_score(pool[0]) > eco.pet_score(team[0]) * 1.05:
+            new, old = pool.pop(0), team.pop(0)
+            incoming.append(new)
+            outgoing.append(old)
+            team.append(new)
+            team.sort(key=eco.pet_score)
+        return incoming, outgoing
 
-    async def _journal_team_step(self, s, active, bag) -> bool:
-        """Journal-first: field the stamping pets that log the most variants."""
-        counts = self._missing_variant_counts(s)
-        locked_active = [p for p in s["pets"] if p and p.get("id") in s["locked"]]
-        size = len([p for p in s["pets"] if p]) - len(locked_active)
-        want = self._journal_team(active + bag, counts, size, {p["id"] for p in active}, locked_active)
-        want_ids = {p["id"] for p in want}
-        bag_ids = {p["id"] for p in bag}
-        incoming = [p for p in want if p["id"] in bag_ids]
-        outgoing = [p for p in active if p["id"] not in want_ids]
+    async def improve_team_step(self, s) -> bool:
+        """Swap a better pet from the bag into the active team."""
+        incoming, outgoing = self._team_plan(s)
         if not incoming or not outgoing:
             return False
-        new, old = incoming[0], min(outgoing, key=eco.pet_score)
+        new, old = incoming[0], outgoing[0]
         await self.client.send_command({"type": "SwapPet", "petSlotId": old["id"], "petInventoryId": new["id"]})
-        self._log(f"team (journal): swapped in {self._pet_label(new)} for {self._pet_label(old)}")
+        mode = " (journal)" if self.journal_first_active and self._journal_active(s) else ""
+        self._log(f"team{mode}: swapped in {self._pet_label(new)} for {self._pet_label(old)}")
         await asyncio.sleep(random.uniform(1.0, 2.0))
         return True
 
@@ -127,27 +133,81 @@ class PetsMixin:
         strength = eco.pet_max_strength(p.get("petSpecies"), p.get("targetScale"))
         return f"{(muts + ' ') if muts else ''}{p.get('petSpecies')} (size {float(p.get('targetScale') or 1):.2f}, max str {strength})"
 
-    def _pets_to_sell(self, s) -> List[dict]:
-        bag = self._inventory_pets(s)
-        active = [p for p in s["pets"] if p]
-        floor = min((eco.pet_score(p) for p in active), default=0)
-        spares = sorted((p for p in bag if eco.is_granter(p)), key=eco.pet_score, reverse=True)
-        keep = {p["id"] for p in spares[: self.spare_granters]} | self._hutch_reserved(s)
-        out = []
-        for p in bag:
-            if p["id"] in keep:
+    # ------------------------------------------------------------ keep policy
+    # One map decides every bag pet's fate; selling, the hutch, the team step
+    # and the UI all read it. First match wins:
+    #   Locked in game > Swaps in next > Not in the Journal yet > Spare
+    #   <stamp> granter > Going to the hutch > Kept, original pet > Sell.
+    # Score alone never keeps a pet: a duplicate the team won't field is sold
+    # however good it is (that is how the bag jammed at 100/100).
+    SELL_REASON = "Sell on next trip"
+
+    def _spare_granters(self, s, skip_ids) -> Dict[str, str]:
+        """bag pet id -> 'Spare <variant> granter'. spare_granters_to_keep is
+        per stamp: that many Gold granters and that many Rainbow granters,
+        plus the best one for any other stamp the crop Journal still lacks."""
+        missing = self._missing_variant_counts(s)
+        by_variant: Dict[str, List[dict]] = {}
+        for p in self._inventory_pets(s):
+            if p["id"] in skip_ids:
                 continue
-            if not self.sell_original_pets and p["id"] in (self._original_pets or set()):
-                continue
-            if eco.pet_score(p) > floor:  # about to be swapped in
-                continue
-            out.append(p)
+            for a in p.get("abilities") or []:
+                v = eco.VARIANT_GRANTERS.get(a)
+                if v:
+                    by_variant.setdefault(v, []).append(p)
+        out: Dict[str, str] = {}
+        for v in ["Gold", "Rainbow"] + sorted(set(by_variant) - {"Gold", "Rainbow"}):
+            keep = self.spare_granters if v in ("Gold", "Rainbow") else (1 if missing.get(v, 0) > 0 else 0)
+            pets = [p for p in by_variant.get(v, []) if p["id"] not in out]
+            for p in sorted(pets, key=eco.pet_score, reverse=True)[: max(0, keep)]:
+                out[p["id"]] = f"Spare {v} granter"
         return out
+
+    def _bench_keep(self, s) -> Dict[str, str]:
+        """Steps 2-4 of the keep policy: pets the hutch must not take."""
+        out: Dict[str, str] = {}
+        incoming, _ = self._team_plan(s)
+        for p in incoming:
+            out[p["id"]] = "Swaps in next"
+        if self._journal_active(s):
+            for p in self._inventory_pets(s):
+                if p["id"] not in out and self._pet_new(s, p):
+                    out[p["id"]] = "Not in the Journal yet"
+        out.update(self._spare_granters(s, set(out)))
+        return out
+
+    def _bench_keep_ids(self, s) -> set:
+        return set(self._bench_keep(s))
+
+    def _bench_plan(self, s) -> Dict[str, str]:
+        """bag pet id -> what happens to it (see the keep policy above)."""
+        plan: Dict[str, str] = {}
+        for i in s["items"]:
+            if i.get("itemType") == "Pet" and i.get("id") in s["locked"]:
+                plan[i["id"]] = "Locked in game"
+        keep = self._bench_keep(s)
+        plan.update(keep)
+        for pid in self._hutch_reserved(s, skip_ids=frozenset(keep)):
+            plan.setdefault(pid, "Going to the hutch")
+        originals = self._original_pets or set()
+        for p in self._inventory_pets(s):
+            if p["id"] in plan:
+                continue
+            if not self.sell_original_pets and p["id"] in originals:
+                plan[p["id"]] = "Kept, original pet"
+            else:
+                plan[p["id"]] = self.SELL_REASON
+        return plan
+
+    def _pets_to_sell(self, s) -> List[dict]:
+        plan = self._bench_plan(s)
+        return [p for p in self._inventory_pets(s) if plan.get(p["id"]) == self.SELL_REASON]
 
     async def sell_pets_step(self, s) -> bool:
         sell = self._pets_to_sell(s)
         free = INVENTORY_CAPACITY - len(s["items"])
-        if not sell or (len(sell) < self.sell_pets_at and free > 3):
+        # Sell in batches, but never let pets eat the slots kept for harvests.
+        if not sell or (len(sell) < self.sell_pets_at and free > BAG_SLOTS_RESERVED):
             return False
         stand = eco.STALLS["sellPet"]["stand"]
         crop_stand = eco.STALLS["sellCrops"]["stand"]

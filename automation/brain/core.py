@@ -39,6 +39,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._silo_tried_at = 0.0
         self._silo_bad_tiles = set()
         self._silo_last_place = None  # (shop, item key) the server rejected
+        self._bag_full_logged_at = 0.0
 
     # ------------------------------------------------------------- settings
     # Every setting the UI can edit: config key -> (attribute, type).
@@ -58,6 +59,9 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "cheap_crop_value": ("cheap_crop_value", int),
         "never_hatch": ("never_hatch", set),
         "sell_original_pets": ("sell_original_pets", bool),
+        # Per stamp: keep this many Gold granters AND this many Rainbow
+        # granters in the bag (plus the best one for any other stamp the crop
+        # Journal still lacks). Before 2026-12 it meant the top N overall.
         "spare_granters_to_keep": ("spare_granters", int),
         "sell_pets_when_count": ("sell_pets_at", int),
         "upgrade_when_better_by": ("upgrade_factor", float),
@@ -414,16 +418,34 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  self.harvest_cheap_step]
         if len(s["items"]) >= INVENTORY_CAPACITY:
             # Full bag: every harvest (pet food included) is rejected until
-            # something is sold, so make room first.
-            steps = [self.sell_pets_step, self.sell_if_needed] + [
-                x for x in steps if x not in (self.sell_pets_step, self.sell_if_needed)]
+            # something is sold, so make room first. Log new Journal entries
+            # before that (LogItem needs no room) so nothing is sold unlogged.
+            first = [self.journal_step, self.sell_pets_step, self.sell_if_needed]
+            steps = first + [x for x in steps if x not in first]
         for step in steps:
             self.action = names.get(step.__name__, step.__name__)
             if await step(s):
                 self.counters[self.action] += 1
                 return True
         self.action = "idle"
+        if len(s["items"]) >= INVENTORY_CAPACITY:
+            self._log_bag_full(s)
         return False
+
+    def _log_bag_full(self, s):
+        """A full bag with nothing to sell stops every harvest: say why, at
+        most every 10 minutes. Log only; kept pets are never auto-sold."""
+        if time.time() - getattr(self, "_bag_full_logged_at", 0.0) < 600:
+            return
+        self._bag_full_logged_at = time.time()
+        try:
+            reasons = collections.Counter(self._bench_plan(s).values())
+        except Exception as e:
+            reasons = collections.Counter({f"unknown ({e!r})": 1})
+        kept = sum(n for r, n in reasons.items() if r != self.SELL_REASON)
+        seeds = sum(1 for i in s["items"] if i.get("itemType") == "Seed")
+        detail = ", ".join(f"{n} {r}" for r, n in reasons.most_common())
+        self._log(f"bag full, nothing to sell: {kept} pets kept ({detail}), {seeds} seed stacks")
 
     async def _refresh_game_data_if_needed(self):
         """New game build -> re-extract the tables from the client and reload."""
