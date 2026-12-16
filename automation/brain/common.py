@@ -47,6 +47,8 @@ from utils.constants import INVENTORY_CAPACITY
 
 GARDEN_TILES = 200
 STATE_FILE = "bot_state.json"  # remembers server-rejected purchases across restarts
+PENDING_HARVEST_TTL_S = 45
+BAG_SLOTS_RESERVED = 6  # room kept for harvesting food and crops  # forget a harvest the server never applied
 REJECTION_TTL_S = 24 * 3600
 SCOPE = ["Room", "Quinoa"]
 

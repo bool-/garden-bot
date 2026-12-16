@@ -299,10 +299,24 @@ def bench_pets(snap: Snapshot) -> List[dict]:
 
 
 def bench_plan(snap: Snapshot) -> Dict[str, str]:
-    """pet id -> what the brain will do with it (mirrors PetsMixin._pets_to_sell)."""
+    """pet id -> what the brain will do with it. The brain publishes its own
+    keep policy (PetsMixin._bench_plan) as plan["bench"]; the mirror below is
+    only for an older server that doesn't send it."""
     bag = bench_pets(snap)
     if snap.brain is None:
         return {p.get("id"): "Brain disabled" for p in bag}
+    published = (snap.plan or {}).get("bench")
+    if isinstance(published, dict):
+        out = {}
+        for p in bag:
+            pid = p.get("id")
+            out[pid] = "Locked in game" if pid in snap.locked else published.get(pid, "-")
+        return out
+    return _bench_plan_fallback(snap, bag)
+
+
+def _bench_plan_fallback(snap: Snapshot, bag: List[dict]) -> Dict[str, str]:
+    """Old mirror of the brain's sell rule (servers before plan["bench"])."""
     floor = min((eco.pet_score(p) for p in snap.pets), default=0)
     spares_n = int(snap.cfg.get("spare_granters_to_keep", 2) or 0)
     spares = sorted((p for p in bag if eco.is_granter(p) and p.get("id") not in snap.locked),
