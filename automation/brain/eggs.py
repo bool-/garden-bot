@@ -29,13 +29,16 @@ class EggsMixin:
         ready = [(t, o) for t, o in self._egg_tiles(s) if self._egg_ready(s, o)]
         if not ready:
             return False
-        if INVENTORY_CAPACITY - len(s["items"]) <= 1:
-            return False  # "Can't carry more": selling pets/crops frees room first
+        # Every hatch adds a pet to the bag. Keep BAG_SLOTS_RESERVED free so
+        # harvests (pet food too) always have room; selling frees it first.
+        room = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
+        if room <= 0:
+            return False
         slot_index = self.gs.get_user_slot_index()
         here = current_position(self.gs)
         ready.sort(key=lambda to: distance(here, tile_to_server(to[0], slot_index)) if here else to[0])
         hatched = 0
-        for tile, obj in ready[: random.randint(2, 5)]:
+        for tile, obj in ready[: min(random.randint(2, 5), room)]:
             if not await walk_to_tile(self.client, self.gs, tile):
                 break
             await self.client.send_command({"type": "HatchEgg", "slot": tile})
@@ -46,13 +49,44 @@ class EggsMixin:
             self._log(f"hatched {hatched} egg(s)")
         return hatched > 0
 
+    # Rough per-hatch odds for pet Journal variants (Gold matches the crop
+    # base chance). No Max Weight: no pet reached max scale in 4,891 hatches,
+    # and that guess alone kept CommonEgg "worth" a tile once Worm, Snail
+    # and Bee were complete.
+    PET_VARIANT_ODDS = {"Normal": 0.98, "Gold": 0.01, "Rainbow": 0.001}
+
+    def _egg_journal_value(self, s, egg_id: str) -> float:
+        """Expected new pet Journal entries from hatching one egg."""
+        weights = (eco.EGGS.get(egg_id) or {}).get("weights") or {}
+        total = sum(weights.values()) or 1
+        value = 0.0
+        for species, w in weights.items():
+            info = eco.PETS.get(species) or {}
+            variants, abilities = self._logged_pet(s, species)
+            gain = sum(p for v, p in self.PET_VARIANT_ODDS.items() if v not in variants)
+            ab_w = info.get("abilityWeights") or {}
+            ab_total = sum(ab_w.values()) or 1
+            gain += sum(aw / ab_total for a, aw in ab_w.items() if a not in abilities)
+            value += (w / total) * gain
+        return value
+
     def _choose_egg(self, s) -> Optional[str]:
-        """Most egg tiles hatch the fastest egg (every hatch is a Gold/Rainbow
-        roll); a share hatches the biggest eggs owned, whose pets carry sell
-        boosts, coin finders, weather granters and pet-mutation boosts."""
+        """Journal-first: every egg tile grows the egg that logs the most per
+        hatch-second, and none at all once no egg can log anything (the tiles
+        go to crops instead of hatching duplicates to sell).
+
+        Otherwise most egg tiles hatch the fastest egg (every hatch is a
+        Gold/Rainbow roll); a share hatches the biggest eggs owned, whose pets
+        carry sell boosts, coin finders, weather granters and pet-mutation
+        boosts."""
         eggs = self._usable_eggs(s)
         if not eggs:
             return None
+        journal = self._journal_active(s)
+        if self.journal_first_active and journal:
+            rate = {e: self._egg_journal_value(s, e) / max(1, eco.egg_hatch_seconds(e)) for e in eggs}
+            best = max(eggs, key=lambda e: rate[e])
+            return best if rate[best] > 0 else None
         fast = min(eggs, key=eco.egg_hatch_seconds)
         logged_pets = set((s["data"].get("journal") or {}).get("pets") or {})
 
@@ -61,7 +95,6 @@ class EggsMixin:
             total = sum(w.values()) or 1
             return sum(v for k, v in w.items() if k not in logged_pets) / total
 
-        journal = self._journal_active(s)
         big = max(eggs, key=lambda e: (unlogged(e) > 0 and journal, eco.EGGS[e]["price"],
                                        -eco.egg_hatch_seconds(e)))
         if big != fast:

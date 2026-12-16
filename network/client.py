@@ -213,7 +213,9 @@ class MagicGardenClient:
                                 [f"{k}={v}" for k, v in cookie_dict.items()]
                             )
 
-                        if data.get("isAuthenticated"):
+                        # Build ~2473 replaced {"isAuthenticated": true} with
+                        # {"kind": "authenticated", "databaseUser": {...}}.
+                        if data.get("isAuthenticated") or data.get("kind") == "authenticated":
                             return data, updated_cookies
 
                     body = await response.text()

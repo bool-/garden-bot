@@ -8,9 +8,11 @@ from .journal import JournalMixin
 from .pets import PetsMixin
 from .selling import SellingMixin
 from .shopping import ShoppingMixin
+from .storage import StorageMixin
+from .binders import BindersMixin
 
 
-class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin):
+class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -23,7 +25,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self.counters = collections.Counter()
         self.last_plan: Dict[str, Any] = {}
         self.requests = collections.deque()  # one-off actions queued by the UI ("sell", "shop")
-        self._pending_harvest = set()  # (tile, slotIndex) sent, not yet removed by server
+        self._pending_harvest = {}  # (tile, slotIndex) -> time sent, not yet removed by server
         self._bought_restocks = set()  # (shop, restockId) we already shopped
         self._original_pets = None  # ids of pets the account had when the bot started
         self._journal_pending = set()  # (species, variant) logged, not yet in server state
@@ -32,7 +34,12 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._journal_done = False
         self._camera_accepted = False
         self._data_build = str(eco.GAME.get("build"))
-        self._unbuyable = self._load_unbuyable()  # (shop, item key) the server rejected
+        self._unbuyable = self._load_unbuyable()
+        self._potion_pending = {}  # (species, mutation) -> time a potion was used
+        self._silo_tried_at = 0.0
+        self._silo_bad_tiles = set()
+        self._silo_last_place = None  # (shop, item key) the server rejected
+        self._bag_full_logged_at = 0.0
 
     # ------------------------------------------------------------- settings
     # Every setting the UI can edit: config key -> (attribute, type).
@@ -52,6 +59,9 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "cheap_crop_value": ("cheap_crop_value", int),
         "never_hatch": ("never_hatch", set),
         "sell_original_pets": ("sell_original_pets", bool),
+        # Per stamp: keep this many Gold granters AND this many Rainbow
+        # granters in the bag (plus the best one for any other stamp the crop
+        # Journal still lacks). Before 2026-12 it meant the top N overall.
         "spare_granters_to_keep": ("spare_granters", int),
         "sell_pets_when_count": ("sell_pets_at", int),
         "upgrade_when_better_by": ("upgrade_factor", float),
@@ -60,6 +70,10 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "journal_tiles": ("journal_tiles", int),
         "focus": ("focus", str),
         "buy_event_shops": ("buy_event_shops", bool),
+        "use_seed_silo": ("use_seed_silo", bool),
+        "hutch_best_per_species": ("hutch_best_per_species", bool),
+        "journal_potions": ("journal_potions", bool),
+        "potion_coin_reserve": ("potion_coin_reserve", int),
     }
     DEFAULTS = {
         "min_coins_to_keep": 0, "buy_shops": ["seed", "egg"], "hold_for_gold_min_base_price": 100_000,
@@ -68,6 +82,8 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "big_egg_share": 0.25, "cheap_crop_value": 10_000, "never_hatch": [], "sell_original_pets": False,
         "spare_granters_to_keep": 2, "sell_pets_when_count": 4, "upgrade_when_better_by": 10,
         "upgrades_per_tick": 3, "journal": True, "journal_tiles": 6, "focus": "journal_then_profit", "buy_event_shops": True,
+        "use_seed_silo": False, "hutch_best_per_species": False,
+        "journal_potions": False, "potion_coin_reserve": 20_000_000_000,
     }
 
     def _apply_cfg(self, cfg: Dict[str, Any]):
@@ -169,9 +185,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         data = slot.get("data") or {}
         inv = data.get("inventory") or {}
         if self._original_pets is None:
-            self._original_pets = {p.get("id") for p in (data.get("petSlots") or []) if p} | {
-                i.get("id") for i in (inv.get("items") or []) if i.get("itemType") == "Pet"
-            }
+            self._original_pets = self._load_original_pets(data, inv)
         return {
             "slot": slot,
             "data": data,
@@ -199,6 +213,28 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
             sp: q for sp, q in self._seed_counts(s).items()
             if q > 0 and sp not in s["locked"] and sp not in self.never_plant and sp in eco.CROPS
         }
+
+    @staticmethod
+    def _load_original_pets(data, inv) -> set:
+        """Pets the account had before the bot's first run. Saved once, so a
+        restart doesn't mark every pet the bot hatched as unsellable."""
+        try:
+            with open(STATE_FILE, encoding="utf-8") as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            state = {}
+        if "original_pets" in state:
+            return set(state["original_pets"])
+        pets = {p.get("id") for p in (data.get("petSlots") or []) if p} | {
+            i.get("id") for i in (inv.get("items") or []) if i.get("itemType") == "Pet"
+        }
+        state["original_pets"] = sorted(x for x in pets if x)
+        try:
+            with open(STATE_FILE, "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=2)
+        except OSError:
+            pass
+        return pets
 
     @staticmethod
     def _produce(s) -> List[dict]:
@@ -238,7 +274,8 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         growing_unlogged = any((o or {}).get("species") in self._journal_wanted_species(s)
                                for o in s["garden"].values())
         done = not self._journal_wanted_species(s) and not unlogged_eggs and not growing_unlogged \
-            and not self._journal_targets(s)
+            and not self._journal_targets(s) and not self._variant_hunt_species(s, any_focus=True) \
+            and not any(self._ring_needs(s, t) for t in set(self._binder_rings(s, any_focus=True).values()))
         if done and not self._journal_done:
             self._log("journal: nothing left the bot can log, switching to profit")
         self._journal_done = done
@@ -285,6 +322,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
             "egg_tiles": len(self._egg_tiles(s)),
             "goal": "journal" if self.journal_first_active else ("pets" if self.focus == "pets" else "profit"),
             "journal_crops": len((s["data"].get("journal") or {}).get("produce") or {}),
+            "journal_hunt_species": len(self._variant_hunt_species(s)),
             "journal_pets": len((s["data"].get("journal") or {}).get("pets") or {}),
             "journal_total_crops": len(eco.CROPS),
             "journal_total_pets": len(eco.PETS),
@@ -322,10 +360,16 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         if not await walk_to_tile(self.client, self.gs, tile):
             return None
         crop_id = str(uuid.uuid4())
+        # The server addresses a grow slot by its slotId, which stops matching
+        # the list position once earlier slots have been harvested.
+        slots = ((s.get("garden") or {}).get(str(tile)) or {}).get("slots") or []
+        slot_id = slot_index
+        if 0 <= slot_index < len(slots):
+            slot_id = slots[slot_index].get("slotId", slot_index)
         await self.client.send_command(
-            {"type": "HarvestCrop", "slot": tile, "slotsIndex": slot_index, "cropItemId": crop_id}
+            {"type": "HarvestCrop", "slot": tile, "slotsIndex": slot_id, "cropItemId": crop_id}
         )
-        self._pending_harvest.add((tile, slot_index))
+        self._pending_harvest[(tile, slot_index)] = time.time()
         s["held"] = crop_id
         return crop_id
 
@@ -335,13 +379,17 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         if not s:
             return False
         # Forget pending harvests the server has now removed or regrown.
-        still = set()
-        for tile, idx in self._pending_harvest:
+        # A harvest the server rejected (full bag) leaves the crop ripe; retry
+        # it after a while instead of skipping that tile forever.
+        still = {}
+        for (tile, idx), sent in self._pending_harvest.items():
+            if time.time() - sent > PENDING_HARVEST_TTL_S:
+                continue
             obj = s["garden"].get(str(tile))
             sl = ((obj or {}).get("slots") or [None] * (idx + 1))
             sl = sl[idx] if idx < len(sl) else None
             if sl and s["now"] >= sl.get("endTime", 0):
-                still.add((tile, idx))
+                still[(tile, idx)] = sent
         self._pending_harvest = still
 
         self._log_rejections()
@@ -350,27 +398,62 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         except Exception as e:
             print(f"[brain] journal goal check failed: {e!r}")
         try:
-            self.last_plan = self._summarize(s)
+            plan = self._summarize(s)
         except Exception:
-            pass
+            plan = None
+        if plan is not None:
+            # Bench labels come from the brain's own keep policy (the UI used
+            # to mirror an old copy). Own try: a bug here must not freeze the plan.
+            try:
+                plan["bench"] = self._bench_plan(s)
+            except Exception as e:
+                print(f"[brain] bench plan failed: {e!r}")
+            self.last_plan = plan
         names = {"care_for_pets": "feeding pets", "improve_team_step": "improving team",
                  "shop_if_restocked": "shopping", "sell_if_needed": "selling",
                  "sell_pets_step": "selling pets", "hatch_step": "hatching eggs",
                  "harvest_valuable_step": "harvesting", "plant_step": "planting",
                  "upgrade_step": "upgrading tiles", "harvest_cheap_step": "harvesting cheap crops",
-                 "journal_step": "logging journal", "camera_step": "getting the Camera"}
+                 "journal_step": "logging journal", "camera_step": "getting the Camera",
+                 "hutch_step": "filling the hutch", "silo_step": "storing seeds",
+                 "potion_step": "using journal potions"}
         if await self._handle_requests(s):
             return True
-        for step in (self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step,
-                     self.shop_if_restocked, self.sell_if_needed, self.sell_pets_step, self.hatch_step,
-                     self.harvest_valuable_step, self.plant_step, self.upgrade_step,
-                     self.harvest_cheap_step):
+        steps = [self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.potion_step,
+                 self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step,
+                 self.sell_pets_step, self.hatch_step,
+                 self.harvest_valuable_step, self.plant_step, self.upgrade_step,
+                 self.harvest_cheap_step]
+        if len(s["items"]) >= INVENTORY_CAPACITY:
+            # Full bag: every harvest (pet food included) is rejected until
+            # something is sold, so make room first. Log new Journal entries
+            # before that (LogItem needs no room) so nothing is sold unlogged.
+            first = [self.journal_step, self.sell_pets_step, self.sell_if_needed]
+            steps = first + [x for x in steps if x not in first]
+        for step in steps:
             self.action = names.get(step.__name__, step.__name__)
             if await step(s):
                 self.counters[self.action] += 1
                 return True
         self.action = "idle"
+        if len(s["items"]) >= INVENTORY_CAPACITY:
+            self._log_bag_full(s)
         return False
+
+    def _log_bag_full(self, s):
+        """A full bag with nothing to sell stops every harvest: say why, at
+        most every 10 minutes. Log only; kept pets are never auto-sold."""
+        if time.time() - getattr(self, "_bag_full_logged_at", 0.0) < 600:
+            return
+        self._bag_full_logged_at = time.time()
+        try:
+            reasons = collections.Counter(self._bench_plan(s).values())
+        except Exception as e:
+            reasons = collections.Counter({f"unknown ({e!r})": 1})
+        kept = sum(n for r, n in reasons.items() if r != self.SELL_REASON)
+        seeds = sum(1 for i in s["items"] if i.get("itemType") == "Seed")
+        detail = ", ".join(f"{n} {r}" for r, n in reasons.most_common())
+        self._log(f"bag full, nothing to sell: {kept} pets kept ({detail}), {seeds} seed stacks")
 
     async def _refresh_game_data_if_needed(self):
         """New game build -> re-extract the tables from the client and reload."""
