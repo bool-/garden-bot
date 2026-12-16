@@ -45,26 +45,47 @@ class StorageMixin:
     def _decor_in_bag(s, decor_id) -> bool:
         return any(i.get("itemType") == "Decor" and i.get("decorId") == decor_id for i in s["items"])
 
+    def _unused_seed_species(self, s, candidates) -> set:
+        """Of candidates, the seed species the bot has no use for, whether or
+        not a stack is held: logged in the Journal with nothing left of the
+        variant goal, not pet food, and not one of the two best seeds."""
+        held = set(self._usable_seeds(s))
+        produce = (s["data"].get("journal") or {}).get("produce") or {}
+        goal = self._variant_goal(s) if self._journal_active(s) else set()
+        food_now = set(self._food_plan(s).values())
+        team = [p.get("petSpecies") for p in s["pets"] if p]
+        out = set()
+        for sp in candidates:
+            if sp not in produce or sp not in eco.CROPS:
+                continue  # never logged: the Journal wants it
+            if goal - self._logged_crop_variants(s, sp):
+                continue  # still hunting a variant on it
+            pool = held | {sp}
+            # Beyond food, Journal tiles and eggs the bot only plants its best
+            # seed; keep the top two so the money field never runs dry.
+            if sp in sorted(pool, key=eco.planting_score, reverse=True)[:2]:
+                continue
+            if sp in food_now or any(eco.best_food_species(t, list(pool)) == sp for t in team):
+                continue
+            out.add(sp)
+        return out
+
     def _dead_seeds(self, s) -> Dict[str, float]:
-        """species -> planting score, for seeds the bot will never plant."""
+        """species -> planting score, for held seeds the bot will never plant."""
         seeds = self._usable_seeds(s)
         if not seeds:
             return {}
-        produce = (s["data"].get("journal") or {}).get("produce") or {}
-        # Beyond food, Journal tiles and eggs the bot only plants its best
-        # seed; keep the top two so the money field never runs dry.
-        best = set(sorted(seeds, key=eco.planting_score, reverse=True)[:2])
-        keep = (best | set(self._food_plan(s).values()) | self._journal_wanted_species(s)
-                | self._variant_hunt_species(s, any_focus=True))
-        return {sp: eco.planting_score(sp) for sp in seeds if sp not in keep and sp in produce}
+        return {sp: eco.planting_score(sp) for sp in self._unused_seed_species(s, seeds)}
 
     def _never_buy_seeds(self, s) -> set:
-        """Seed species the shop should skip: dead ones and ones in the silo."""
+        """Seed species the shop should skip: ones in the silo and ones the
+        Journal is done with (judged on the Journal, not on held stacks, so a
+        stack that ran out or went to the silo isn't bought back)."""
         if not self.use_seed_silo:
             return set()
         silo = self._storage(s, SILO)
         stored = {i.get("species") for i in (silo or {}).get("items") or [] if i.get("itemType") == "Seed"}
-        return stored | set(self._dead_seeds(s))
+        return stored | self._unused_seed_species(s, set(eco.CROPS) | set(self._usable_seeds(s)))
 
     # ------------------------------------------------------------- seed silo
     async def silo_step(self, s) -> bool:
@@ -88,10 +109,14 @@ class StorageMixin:
         dead = self._dead_seeds(s)
         if not dead:
             return False
+        # Species the silo already stores merge into their stack (no room
+        # needed); new species only while there is room.
+        in_silo = {i.get("species") for i in stored}
+        merge = sorted(sp for sp in dead if sp in in_silo)
         room = int(silo.get("capacitySlots") or 0) - len(stored)
-        if room <= 0:
+        moves = merge + sorted((sp for sp in dead if sp not in in_silo), key=lambda sp: dead[sp])[:max(0, room)]
+        if not moves:
             return False
-        moves = sorted(dead, key=lambda sp: dead[sp])[:room]
         await go_home(self.client, self.gs)
         await asyncio.sleep(random.uniform(0.6, 1.4))  # open the silo
         for sp in moves:
