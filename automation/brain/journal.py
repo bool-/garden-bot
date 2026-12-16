@@ -161,15 +161,34 @@ class JournalMixin:
                     out.add(eco.VARIANT_GRANTERS[a])
         return out
 
-    def _missing_variant_counts(self, s) -> Dict[str, int]:
-        """variant -> how many logged species we hold seeds for still lack it."""
+    def _missing_variant_counts(self, s, landable: bool = False) -> Dict[str, int]:
+        """variant -> how many logged species we hold seeds for still lack it.
+
+        landable (the team picker): skip a (species, variant) when the species
+        is growing and every one of its grow slots already carries a mutation
+        of that variant's group - a crop holds one mutation per group, so a
+        stamp can't land there (e.g. Thunderstruck on Frozen Beet and
+        Lavender). Species not planted yet still count."""
         produce = self._journal(s).get("produce") or {}
+        slots: Dict[str, List[dict]] = {}
+        if landable:
+            for obj in s["garden"].values():
+                if (obj or {}).get("objectType") != "plant":
+                    continue
+                for sl in obj.get("slots") or []:
+                    if sl and sl.get("species"):
+                        slots.setdefault(sl["species"], []).append(sl)
         counts: Dict[str, int] = {}
         for sp in self._usable_seeds(s):
             if sp not in produce:
                 continue
             logged = self._logged_crop_variants(s, sp)
             for v in set(eco.VARIANT_GRANTERS.values()) - logged:
+                group = (eco.MUTATIONS.get(v) or {}).get("group")
+                if landable and group and slots.get(sp) and all(
+                        any((eco.MUTATIONS.get(m) or {}).get("group") == group for m in sl.get("mutations") or [])
+                        for sl in slots[sp]):
+                    continue
                 counts[v] = counts.get(v, 0) + 1
         return counts
 
