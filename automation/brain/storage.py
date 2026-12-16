@@ -8,7 +8,10 @@ shop stops buying those species, so the bag stays clear for harvests.
 Pet Hutch keeps the best pet of every species that isn't on the team. A
 better one swaps the hutched one out (MoveItem with evictionItemId), and the
 evicted pet goes back to the bag to be sold like any spare. Pets the account
-had before the bot ever ran are never evicted.
+had before the bot ever ran, and favorited pets, are never evicted; a better
+pet of their species goes in next to them while there is room. Pets the keep
+policy holds in the bag (PetsMixin._bench_keep) never go in. The hutch is a
+collection: the team never draws from it.
 
 Client schema (MoveItem): {from: "inventory" | decorId, to: "inventory" |
 decorId, itemId, quantity?, beforeItemId?, evictionItemId?}; seed stacks are
@@ -153,12 +156,14 @@ class StorageMixin:
         return True
 
     # ------------------------------------------------------------- pet hutch
-    def _hutch_plan(self, s, skip_species=frozenset(), room_used: int = 0
+    def _hutch_plan(self, s, skip_species=frozenset(), room_used: int = 0, skip_ids=frozenset()
                     ) -> Optional[Tuple[dict, Optional[dict]]]:
         """(bag pet to hutch, hutched pet it replaces or None).
 
         skip_species / room_used let _hutch_reserved look past moves it has
-        already counted without simulating the hutch contents."""
+        already counted without simulating the hutch contents. skip_ids are
+        bag pets the keep policy holds in the bag (team next, unlogged,
+        spare granters): the hutch never takes those."""
         if not self.hutch_best_per_species:
             return None
         hutch = self._storage(s, HUTCH)
@@ -170,38 +175,43 @@ class StorageMixin:
         rank = lambda p: (eco.pet_score(p), float(p.get("targetScale") or 0))  # noqa: E731
         for p in sorted(self._inventory_pets(s), key=rank, reverse=True):
             sp = p.get("petSpecies")
-            if sp in skip_species:
+            if sp in skip_species or p.get("id") in skip_ids:
                 continue
             same = [h for h in stored if h.get("petSpecies") == sp]
             if not same:
                 if room > 0:
                     return p, None
                 continue
-            if any(h.get("id") in originals or h.get("id") in s["locked"] for h in same):
-                continue  # the account's own or favorited pet of this species stays
-            worst = min(same, key=rank)
-            if rank(p) > rank(worst):
-                return p, worst
+            # The account's own and favorited pets are never evicted; a better
+            # pet may still sit next to them.
+            free = [h for h in same if h.get("id") not in originals and h.get("id") not in s["locked"]]
+            if free:
+                worst = min(free, key=rank)
+                if rank(p) > rank(worst):
+                    return p, worst
+                continue
+            if room > 0 and all(rank(p) > rank(h) for h in same):
+                return p, None
         return None
 
-    def _hutch_reserved(self, s) -> set:
+    def _hutch_reserved(self, s, skip_ids=frozenset()) -> set:
         """Bag pets about to go into the hutch (not for sale)."""
         # The hutch keeps one pet per species, so at most one bag pet per
         # species is reserved. (Simulating by only removing pets from the bag
         # reserved every duplicate better than the hutched one, so nothing got
         # sold, the bag filled and harvests - pet food too - all failed.)
         out, species, room_used = set(), set(), 0
-        plan = self._hutch_plan(s)
+        plan = self._hutch_plan(s, skip_ids=skip_ids)
         while plan:
             pet, evict = plan
             out.add(pet["id"])
             species.add(pet.get("petSpecies"))
             room_used += 0 if evict else 1
-            plan = self._hutch_plan(s, frozenset(species), room_used)
+            plan = self._hutch_plan(s, frozenset(species), room_used, skip_ids)
         return out
 
     async def hutch_step(self, s) -> bool:
-        plan = self._hutch_plan(s)
+        plan = self._hutch_plan(s, skip_ids=frozenset(self._bench_keep_ids(s)))
         if not plan:
             return False
         pet, evict = plan

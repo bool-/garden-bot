@@ -29,13 +29,16 @@ class EggsMixin:
         ready = [(t, o) for t, o in self._egg_tiles(s) if self._egg_ready(s, o)]
         if not ready:
             return False
-        if INVENTORY_CAPACITY - len(s["items"]) <= 1:
-            return False  # "Can't carry more": selling pets/crops frees room first
+        # Every hatch adds a pet to the bag. Keep BAG_SLOTS_RESERVED free so
+        # harvests (pet food too) always have room; selling frees it first.
+        room = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
+        if room <= 0:
+            return False
         slot_index = self.gs.get_user_slot_index()
         here = current_position(self.gs)
         ready.sort(key=lambda to: distance(here, tile_to_server(to[0], slot_index)) if here else to[0])
         hatched = 0
-        for tile, obj in ready[: random.randint(2, 5)]:
+        for tile, obj in ready[: min(random.randint(2, 5), room)]:
             if not await walk_to_tile(self.client, self.gs, tile):
                 break
             await self.client.send_command({"type": "HatchEgg", "slot": tile})
