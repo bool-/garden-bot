@@ -42,7 +42,7 @@ class ShoppingMixin:
     def _shopping_list(self, s) -> Dict[str, List[Tuple[dict, int]]]:
         wanted: Dict[str, List[Tuple[dict, int]]] = {}
         coins = s["coins"]
-        skip_seeds = self._never_buy_seeds(s)  # dead / siloed species
+        skip_seeds = self._never_buy_seeds(s)  # siloed / Journal-complete species
         # Items that would take a new bag slot are skipped while the bag is
         # nearly full; stacks the bag already holds still fill up.
         free_slots = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
@@ -72,6 +72,12 @@ class ShoppingMixin:
                     continue
                 kind = entry.get("itemType")
                 if kind == "Seed" and key in skip_seeds:
+                    continue
+                # Favorited stacks and never-use settings: the bot never plants
+                # or hatches them, so don't buy more.
+                if kind == "Seed" and (key in s["locked"] or key in self.never_plant):
+                    continue
+                if kind == "Egg" and (key in s["locked"] or key in self.never_hatch):
                     continue
                 if key not in held:
                     if free_slots <= 0:
