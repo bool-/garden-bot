@@ -40,6 +40,8 @@ GROUPS = [
     ("Money", "What to hold for a Gold/Rainbow stamp and when to sell.", [
         ("num", "hold_for_gold_min_base_price", "Hold crops for a stamp above",
          "Ripe crops worth less are sold right away", 50_000, 0, 10_000_000, _coins, 1),
+        ("num", "max_held_for_stamp", "Hold at most",
+         "Ripe crops waiting for a stamp (the most valuable). The rest are sold. 0 = no limit", 5, 0, 300, _plain, 1),
         ("num", "cheap_crop_value", "Cheap crop value",
          "Harvested last, only when there is nothing else to do", 5_000, 0, 1_000_000, _coins, 1),
         ("num", "sell_when_produce_count", "Sell when the bag holds",
@@ -57,6 +59,8 @@ GROUPS = [
     ("Garden", "How empty and low-value tiles are used.", [
         ("num", "food_tiles_per_pet", "Food tiles per pet",
          "Grows the diet crop that best fits each pet", 1, 0, 10, _plain, 1),
+        ("num", "feed_pets_below", "Feed pets below",
+         "Share of a full hunger bar. Starving pets are always fed", 5, 20, 100, _pct, 100),
         ("num", "upgrade_when_better_by", "Replace plants worth less by",
          "Digs up and replants with the best seed in hand", 1, 2, 100, _times, 1),
     ]),
@@ -77,7 +81,8 @@ GROUPS = [
 ]
 
 INT_KEYS = {"hold_for_gold_min_base_price", "cheap_crop_value", "sell_when_produce_count", "min_coins_to_keep",
-            "food_tiles_per_pet", "egg_tiles", "spare_granters_to_keep", "journal_tiles"}
+            "food_tiles_per_pet", "egg_tiles", "spare_granters_to_keep", "journal_tiles",
+            "max_held_for_stamp"}
 
 
 class ChoiceSwitcher(QWidget):
