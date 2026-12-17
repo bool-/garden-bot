@@ -11,6 +11,7 @@ class GardenMixin:
         hold = self._has_granters(s)
         hunt = {sp for sp in self._variant_hunt_species(s) if self._stamp_wanted(s, sp)} if hold else set()
         rings = self._binder_rings(s)
+        held = self._stamp_holds(s) if hold else set()
         out = []
         for tile_id, obj in s["garden"].items():
             if (obj or {}).get("objectType") != "plant":
@@ -25,7 +26,7 @@ class GardenMixin:
                     continue
                 if sp in food_species and not eco.has_growth_mutation(muts):
                     continue  # pet food; a Gold/Rainbow-stamped one is sold like any money crop
-                if hold and eco.base_price(sp) >= self.hold_min_base and not eco.has_growth_mutation(muts):
+                if key in held:
                     continue  # wait for a Gold/Rainbow stamp
                 if sp in hunt and not eco.has_growth_mutation(muts):
                     continue  # Journal: wait for the stamp this species hasn't logged
@@ -36,6 +37,27 @@ class GardenMixin:
                     continue
                 out.append((int(tile_id), idx, value))
         return out
+
+    def _stamp_holds(self, s) -> set:
+        """Ripe, unstamped crops worth holding for a Gold/Rainbow stamp: the
+        `max_held_for_stamp` most valuable ones. Two granters stamp a crop or
+        two an hour, so an unlimited hold fills the whole garden and stalls
+        income; everything past the cap is harvested and sold."""
+        cands = []
+        for tile_id, obj in s["garden"].items():
+            if (obj or {}).get("objectType") != "plant":
+                continue
+            for idx, sl in enumerate(obj.get("slots") or []):
+                if not sl or s["now"] < sl.get("endTime", 0):
+                    continue
+                sp, muts = sl.get("species"), sl.get("mutations") or []
+                if eco.base_price(sp) < self.hold_min_base or eco.has_growth_mutation(muts):
+                    continue
+                cands.append((eco.crop_value(sp, sl.get("size", 50), muts), (int(tile_id), idx)))
+        cands.sort(key=lambda c: c[0], reverse=True)
+        if self.max_held > 0:
+            cands = cands[: self.max_held]
+        return {key for _, key in cands}
 
     async def harvest_valuable_step(self, s) -> bool:
         return await self.harvest_batch_step(s, cheap=False)
