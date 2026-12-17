@@ -19,7 +19,14 @@ class PetsMixin:
             hunger = float(pet.get("hunger") or 0)
             deficit = cap - hunger
             starving = hunger < cap * 0.2
-            if not starving and hunger >= cap * self.feed_below:
+            # Feed in bursts: once a pet drops below feed_below, keep feeding it
+            # until it is full again, then leave it alone until it drops again.
+            topping = self.__dict__.setdefault("_topping_up", set())
+            if hunger < cap * self.feed_below:
+                topping.add(pet["id"])
+            elif hunger >= cap * 0.97:
+                topping.discard(pet["id"])
+            if not starving and pet["id"] not in topping:
                 continue  # full enough; topping up every few minutes is spam
             diet = set(info["diet"])
 
@@ -54,12 +61,10 @@ class PetsMixin:
             fitting = [o for o in options if o[0] <= deficit]
             if fitting:
                 choice = max(fitting, key=lambda o: o[0])
-                # Only bother when a feed fills a meaningful chunk (or pet is starving).
-                if not starving and choice[0] < min(deficit, cap) * 0.5:
-                    continue
             elif starving:
                 choice = min(options, key=lambda o: o[0])
             else:
+                topping.discard(pet["id"])  # no food fits the gap: as full as it gets
                 continue
 
             value, where, ref, _stamped = choice
