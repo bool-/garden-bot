@@ -19,7 +19,7 @@ from .theme import Carbon as C, duration, short_number, spaced
 DEFAULT_HOLD_MIN_BASE = 100_000
 BRAIN_DEFAULTS = {
     "min_coins_to_keep": 0, "buy_shops": ["seed", "egg"], "hold_for_gold_min_base_price": 100_000,
-    "food_tiles_per_pet": 2, "sell_when_produce_count": 20, "egg_tiles": 8, "big_egg_share": 0.25,
+    "max_held_for_stamp": 20, "feed_pets_below": 0.8, "food_tiles_per_pet": 2, "sell_when_produce_count": 20, "egg_tiles": 8, "big_egg_share": 0.25,
     "cheap_crop_value": 10_000, "sell_original_pets": False, "spare_granters_to_keep": 2,
     "upgrade_when_better_by": 10, "journal": True, "journal_tiles": 6,
 }
