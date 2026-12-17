@@ -40,6 +40,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._silo_bad_tiles = set()
         self._silo_last_place = None  # (shop, item key) the server rejected
         self._bag_full_logged_at = 0.0
+        self._topping_up = set()  # pet ids being fed back to a full bar
 
     # ------------------------------------------------------------- settings
     # Every setting the UI can edit: config key -> (attribute, type).

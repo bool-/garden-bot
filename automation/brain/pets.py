@@ -19,8 +19,14 @@ class PetsMixin:
             hunger = float(pet.get("hunger") or 0)
             deficit = cap - hunger
             starving = hunger < cap * 0.2
-            if not starving and hunger >= cap * self.feed_below:
-                continue  # full enough; topping up every few minutes is spam
+            # Hysteresis: wait until the bar drops below `feed_below`, then
+            # feed back up to full in one burst. Topping up a crop at a time
+            # at the threshold is as spammy as topping up near full.
+            if hunger < cap * self.feed_below:
+                self._topping_up.add(pet["id"])
+            topping = pet["id"] in self._topping_up
+            if not starving and not topping:
+                continue
             diet = set(info["diet"])
 
             # 1) food already in the bag
@@ -52,11 +58,10 @@ class PetsMixin:
             if not options:
                 continue
             fitting = [o for o in options if o[0] <= deficit]
+            if not fitting:
+                self._topping_up.discard(pet["id"])  # as full as this food gets it
             if fitting:
                 choice = max(fitting, key=lambda o: o[0])
-                # Only bother when a feed fills a meaningful chunk (or pet is starving).
-                if not starving and choice[0] < min(deficit, cap) * 0.5:
-                    continue
             elif starving:
                 choice = min(options, key=lambda o: o[0])
             else:
