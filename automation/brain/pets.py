@@ -19,6 +19,8 @@ class PetsMixin:
             hunger = float(pet.get("hunger") or 0)
             deficit = cap - hunger
             starving = hunger < cap * 0.2
+            if not starving and hunger >= cap * self.feed_below:
+                continue  # full enough; topping up every few minutes is spam
             diet = set(info["diet"])
 
             # 1) food already in the bag
