@@ -11,7 +11,7 @@ import json
 import random
 import time
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 import traceback
 import uuid
 from datetime import datetime
@@ -31,6 +31,43 @@ from network.protocol import (
     GardenFullError,
 )
 from utils.constants import MESSAGE_LOG_FILE, SPAWN_POSITIONS, GAME_VERSION, USER_AGENT
+
+
+def redirect_error(status: int, location: Optional[str]) -> Optional[str]:
+    """Message for a 3xx on a request that carried the login cookie, else None.
+
+    The cookie is a hand-set header, which HTTP clients resend to whatever
+    host a redirect names, so those requests never follow redirects."""
+    if not 300 <= status < 400:
+        return None
+    try:
+        host = urlsplit(location or "").hostname or "the same host"
+    except ValueError:
+        host = "an invalid address"
+    return f"HTTP {status} redirect to {host!r} not followed (the request carries the login cookie)"
+
+
+def describe_auth_failure(status: int, body: str) -> str:
+    """Status and kind only: the body can hold account data."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data = None
+    kind = (data.get("kind") or data.get("type")) if isinstance(data, dict) else None
+    return f"HTTP {status}, kind={kind[:60]!r}" if isinstance(kind, str) else f"HTTP {status}, no kind"
+
+
+class _NoRedirectConnect(websockets.connect):
+    """websockets.connect resends additional_headers (our cookie) when it
+    follows a redirect, including to another host. Fail instead."""
+
+    def process_redirect(self, exc: Exception):
+        response = getattr(exc, "response", None)
+        if response is not None:
+            error = redirect_error(response.status_code, response.headers.get("Location"))
+            if error:
+                return ConnectionError(error)
+        return exc
 
 
 class MagicGardenClient:
@@ -68,6 +105,8 @@ class MagicGardenClient:
 
         # One shared HTTP session (connection reuse) for auth and page loads.
         self._http: Optional[aiohttp.ClientSession] = None
+
+        self._redirects_reported: set = set()
 
         # requestId -> inner command, and the commands the server rejected.
         self._sent_commands: Dict[str, Dict[str, Any]] = {}
@@ -158,7 +197,14 @@ class MagicGardenClient:
 
         async def one(session, path):
             async with session.get(base + path, headers=self._http_headers(room_id),
+                                   allow_redirects=False,
                                    timeout=aiohttp.ClientTimeout(total=15)) as r:
+                error = redirect_error(r.status, r.headers.get("Location"))
+                if error:
+                    if path not in self._redirects_reported:  # polled every minute
+                        self._redirects_reported.add(path)
+                        print(f"  Companion request {path}: {error}")
+                    return
                 await r.read()
 
         try:
@@ -193,7 +239,13 @@ class MagicGardenClient:
 
         try:
             async with self._session() as session:
-                async with session.post(auth_url, json=payload, headers=headers) as response:
+                async with session.post(auth_url, json=payload, headers=headers,
+                                        allow_redirects=False) as response:
+                    error = redirect_error(response.status, response.headers.get("Location"))
+                    if error:
+                        print(f"  Auth failed: {error}")
+                        return None, None
+
                     if response.status == 200:
                         data = await response.json()
                         updated_cookies = self.cookies
@@ -219,7 +271,7 @@ class MagicGardenClient:
                             return data, updated_cookies
 
                     body = await response.text()
-                    print(f"  Auth HTTP {response.status}: {body[:200]}")
+                    print(f"  Auth failed: {describe_auth_failure(response.status, body)}")
                     return None, None
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             print(f"  Network error during authentication: {e}")
@@ -255,7 +307,7 @@ class MagicGardenClient:
 
         try:
             # Connect WITHOUT async with so we can keep the connection open
-            websocket = await websockets.connect(
+            websocket = await _NoRedirectConnect(
                 url, additional_headers=headers, compression="deflate"
             )
 
@@ -314,7 +366,7 @@ class MagicGardenClient:
                             player_name = player.get("name", "Unknown")
                             player_id_in_room = player.get("id", "Unknown")
                             print(
-                                f"    [{idx+1}] Name: {player_name} | ID: {player_id_in_room}"
+                                f"    [{idx+1}] Name: {player_name!r} | ID: {player_id_in_room}"
                             )
                         else:
                             print(f"    [{idx+1}] Empty slot")

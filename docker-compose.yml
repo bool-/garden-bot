@@ -9,6 +9,10 @@ services:
     user: "${UID:-1000}:${GID:-1000}"
     # Host networking so the control API can bind the Tailscale address only.
     network_mode: host
+    # The bot only writes to /state (config, logs, learned state, game data).
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - ./state:/state
     mem_limit: 256m

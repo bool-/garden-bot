@@ -1,6 +1,7 @@
 # Project-specific files
-bot_config.json
-messages.log
+bot_config*.json
+!bot_config.example.json
+messages.log*
 game-files/
 
 # Claude Code local settings
