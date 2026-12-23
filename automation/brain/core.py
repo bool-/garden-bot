@@ -1,5 +1,7 @@
 """The Brain: one loop that plays the whole game (see common.py for the overview)."""
 
+from utils.private_file import write_private_json
+
 from .common import *  # noqa: F401,F403
 from .common import _now_ms  # noqa: F401
 from .eggs import EggsMixin
@@ -247,8 +249,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         }
         state["original_pets"] = sorted(x for x in pets if x)
         try:
-            with open(STATE_FILE, "w", encoding="utf-8") as f:
-                json.dump(state, f, indent=2)
+            write_private_json(STATE_FILE, state)
         except OSError:
             pass
         return pets

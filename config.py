@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
 
 from utils.constants import CONFIG_FILE
+from utils.private_file import write_private_json
 
 
 @dataclass
@@ -365,8 +366,7 @@ def load_config() -> BotConfig:
     # Save if modified
     if config_dirty:
         try:
-            with open(CONFIG_FILE, "w") as f:
-                json.dump(config, f, indent=2)
+            write_private_json(CONFIG_FILE, config)
         except Exception:
             pass
 
@@ -432,8 +432,7 @@ def save_last_room(room_id: str):
 
         config["room_id"] = room_id
 
-        with open(CONFIG_FILE, "w") as f:
-            json.dump(config, f, indent=2)
+        write_private_json(CONFIG_FILE, config)
     except Exception:
         pass
 
@@ -453,8 +452,7 @@ def save_cookies(cookies: str):
 
         config["cookies"] = cookies
 
-        with open(CONFIG_FILE, "w") as f:
-            json.dump(config, f, indent=2)
+        write_private_json(CONFIG_FILE, config)
     except Exception:
         pass
 
@@ -470,9 +468,6 @@ def save_brain_settings(updates: dict):
         brain = config.get("brain") or {}
         brain.update(updates)
         config["brain"] = brain
-        tmp = CONFIG_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2)
-        os.replace(tmp, CONFIG_FILE)
+        write_private_json(CONFIG_FILE, config)
     except Exception as e:
         print(f"Could not save settings: {e}")

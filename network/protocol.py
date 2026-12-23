@@ -253,7 +253,7 @@ def process_welcome_message(data: Dict[str, Any], game_state: GameState) -> Opti
                         player_name = room_player.get("name", "Unknown")
                         break
 
-            print(f"  • Slot {slot_idx}: ID: {player_id} | Name: {player_name}")
+            print(f"  • Slot {slot_idx}: ID: {player_id} | Name: {player_name!r}")
             occupied_slots.append(slot_idx)
 
             # Store our player's name and slot index (already done by refresh_player_metadata)
