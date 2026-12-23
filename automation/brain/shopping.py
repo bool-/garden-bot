@@ -83,6 +83,10 @@ class ShoppingMixin:
                 # so an egg with nothing left to log just piles up in the bag.
                 if kind == "Egg" and self._journal_active(s) and self._egg_journal_value(s, key) <= 0:
                     continue
+                if kind == "Egg":
+                    left = min(left, self._egg_buy_limit(s, key, coins))
+                    if left <= 0:
+                        continue
                 if key not in held:
                     if free_slots <= 0:
                         continue
