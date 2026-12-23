@@ -21,6 +21,8 @@ from config import load_config
 from game_state import GameState
 from network.client import MagicGardenClient
 from automation import harvest, pets, shop
+from utils.private_file import write_private_json
+from utils.remote_config import bind_warning, resolve_remote_url, token_problem
 
 
 def parse_args():
@@ -49,8 +51,9 @@ def parse_args():
         help="Also run the remote control API (bind/port/token from bot_config.json 'remote')",
     )
     parser.add_argument(
-        "--remote", type=str, metavar="URL", nargs="?", const="http://100.122.51.56:8765",
-        help="Open only the window and control a bot running elsewhere, e.g. http://100.122.51.56:8765",
+        "--remote", type=str, metavar="URL", nargs="?", const="",
+        help="Open only the window and control a bot running elsewhere, e.g. http://<host>:8765. "
+             "Without a URL: the GARDEN_BOT_REMOTE_URL env var, then 'remote_url' in bot_config.json",
     )
     parser.add_argument("--token", type=str, help="Token for --remote (or GARDEN_BOT_TOKEN env var)")
     return parser.parse_args()
@@ -71,8 +74,7 @@ def remote_settings(config) -> dict:
             with open(CONFIG_FILE, encoding="utf-8") as f:
                 raw = _json.load(f)
             raw["remote"] = remote
-            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-                _json.dump(raw, f, indent=2)
+            write_private_json(CONFIG_FILE, raw)
             print(f"Created a remote API token in {CONFIG_FILE} (remote.token)")
         except OSError as e:
             print(f"Could not save the remote token: {e}")
@@ -183,22 +185,29 @@ def main():
     """Application entry point."""
     args = parse_args()
 
-    if args.remote:
-        import os
+    if args.headless or args.serve:
+        # Logs and state files hold account data: create them owner-only.
+        os.umask(0o077)
 
-        token = args.token or os.environ.get("GARDEN_BOT_TOKEN", "")
-        if not token:
-            try:
-                import json as _json
-                from utils.constants import CONFIG_FILE
-                with open(CONFIG_FILE, encoding="utf-8") as f:
-                    token = (_json.load(f).get("remote") or {}).get("token", "")
-            except Exception:
-                token = ""
+    if args.remote is not None:
+        try:
+            import json as _json
+            from utils.constants import CONFIG_FILE
+            with open(CONFIG_FILE, encoding="utf-8") as f:
+                local = _json.load(f)
+        except Exception:
+            local = {}
+        url = resolve_remote_url(args.remote, os.environ.get("GARDEN_BOT_REMOTE_URL"),
+                                 local.get("remote_url"))
+        if not url:
+            sys.exit("--remote needs a URL: pass one (--remote http://<host>:8765), set the "
+                     "GARDEN_BOT_REMOTE_URL environment variable, or add \"remote_url\" to bot_config.json")
+        token = (args.token or os.environ.get("GARDEN_BOT_TOKEN", "")
+                 or (local.get("remote") or {}).get("token", ""))
         if not token:
             print("--remote needs --token or the GARDEN_BOT_TOKEN environment variable")
             return
-        run_remote_window(args.remote, token)
+        run_remote_window(url, token)
         return
 
     # Load config
@@ -208,6 +217,16 @@ def main():
         print(f"\nConfiguration error: {exc}")
         print("Update bot_config.json and restart the bot.")
         return
+
+    if args.serve:
+        problem = token_problem(config.remote.get("token"))
+        if problem:
+            sys.exit(f"Refusing to start the remote control API: {problem}.")
+        warning = bind_warning(config.remote.get("bind", "127.0.0.1"))
+        if warning:
+            print("\n" + "!" * 60)
+            print(f"WARNING: {warning}")
+            print("!" * 60 + "\n")
 
     from network.protocol import set_log_mode
     set_log_mode(config.message_log)

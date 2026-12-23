@@ -8,7 +8,7 @@ elsewhere (e.g. headless on the server, reached over Tailscale).
                         {"settings": {key: value}}
 
 Every request needs `Authorization: Bearer <token>`. Bind it to a private
-address (the tailnet IP), never a public one.
+address, never a public one.
 """
 
 import hmac
@@ -18,6 +18,8 @@ from typing import Any, Dict, Optional
 
 from aiohttp import web
 
+REJECT_LOG_EVERY_S = 10.0
+
 
 class RemoteServer:
     def __init__(self, client, game_state, brain, token: str):
@@ -26,16 +28,31 @@ class RemoteServer:
         self.brain = brain
         self.token = token
         self.runner: Optional[web.AppRunner] = None
+        self._rejected = 0
+        self._last_reject_log: Optional[float] = None
 
     # ------------------------------------------------------------ auth
     def _authorized(self, request: web.Request) -> bool:
         header = request.headers.get("Authorization", "")
         given = header[7:] if header.startswith("Bearer ") else ""
-        return bool(self.token) and hmac.compare_digest(given, self.token)
+        # Bytes, because compare_digest raises on non-ASCII strings.
+        return bool(self.token) and hmac.compare_digest(
+            given.encode("utf-8", "surrogateescape"), self.token.encode("utf-8"))
+
+    def _log_unauthorized(self, request: web.Request):
+        """One line per REJECT_LOG_EVERY_S at most, never the presented token."""
+        self._rejected += 1
+        now = time.monotonic()
+        if self._last_reject_log is not None and now - self._last_reject_log < REJECT_LOG_EVERY_S:
+            return
+        print(f"Remote API: 401 for {request.method} {request.path[:100]!r} from {request.remote} "
+              f"({self._rejected} rejected since the last report)")
+        self._last_reject_log, self._rejected = now, 0
 
     @web.middleware
     async def _auth(self, request, handler):
         if not self._authorized(request):
+            self._log_unauthorized(request)
             return web.json_response({"error": "unauthorized"}, status=401)
         return await handler(request)
 

@@ -41,6 +41,26 @@ python app.py --headless
 
 Runs automation without GUI - perfect for running in background or on servers.
 
+### Remote Control
+
+`--serve` adds a small HTTP API to a running bot, so the Qt window on another machine can watch and steer it:
+
+```bash
+# where the bot runs (needs "brain": {"enabled": true} in bot_config.json)
+python app.py --headless --serve
+
+# on your PC
+python app.py --remote http://<host>:8765
+```
+
+- **Endpoints:** `GET /api/state` returns what the window shows; `POST /api/control` pauses, requests a sell or shop run, and changes settings.
+- **Address:** it listens on `127.0.0.1:8765` unless `remote.bind` and `remote.port` in `bot_config.json` say otherwise. The bot prints a warning at startup if the address is not loopback or private.
+- **Token:** every request needs `Authorization: Bearer <token>`. If `remote.token` is not set, a random one is created and saved in `bot_config.json` on first start. The bot refuses to serve with a token shorter than 16 characters. On the PC, pass it with `--token`, the `GARDEN_BOT_TOKEN` environment variable, or `remote.token` in the local `bot_config.json`.
+- **Default URL:** to use `--remote` without a URL, set the `GARDEN_BOT_REMOTE_URL` environment variable or `"remote_url"` in the local `bot_config.json`.
+- **Exposure:** the API is plain HTTP, so the token is not encrypted in transit. Only expose it over a private network such as a VPN, never on a public address.
+
+`bot_config.json` holds your login cookie and the API token. On Linux, run `chmod 600 bot_config.json`; the bot always saves the file with that mode.
+
 ### Custom Room
 
 ```bash
@@ -175,3 +195,9 @@ All WebSocket traffic is logged to `messages.log`:
 - Protocol events (Welcome, PartialState, etc.)
 
 Perfect for debugging and understanding the game protocol!
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -t .
+```
