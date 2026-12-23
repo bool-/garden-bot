@@ -81,6 +81,14 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "hutch_best_per_species": ("hutch_best_per_species", bool),
         "journal_potions": ("journal_potions", bool),
         "potion_coin_reserve": ("potion_coin_reserve", int),
+        # Egg buying limits. Eggs never take the balance below the reserve;
+        # an egg is restocked only up to what the egg tiles can hatch in this
+        # many days; and Journal-first skips eggs whose price per expected new
+        # Journal entry is higher than this, unless they can still hatch a
+        # species never logged. 0 turns a limit off.
+        "egg_coin_reserve": ("egg_coin_reserve", int),
+        "egg_stock_days": ("egg_stock_days", float),
+        "egg_max_cost_per_entry": ("egg_max_cost_per_entry", int),
     }
     DEFAULTS = {
         "min_coins_to_keep": 0, "buy_shops": ["seed", "egg"], "hold_for_gold_min_base_price": 100_000,
@@ -92,6 +100,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "upgrades_per_tick": 3, "journal": True, "journal_tiles": 6, "focus": "journal_then_profit", "buy_event_shops": True,
         "use_seed_silo": False, "hutch_best_per_species": False,
         "journal_potions": False, "potion_coin_reserve": 20_000_000_000,
+        "egg_coin_reserve": 20_000_000_000, "egg_stock_days": 2.0, "egg_max_cost_per_entry": 2_000_000_000,
     }
 
     def _apply_cfg(self, cfg: Dict[str, Any]):

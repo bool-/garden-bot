@@ -25,6 +25,10 @@ def _pct(v):
     return f"{compact_number(v)}%"
 
 
+def _days(v):
+    return f"{compact_number(v)} d"
+
+
 def _times(v):
     return f"{compact_number(v)}×"
 
@@ -49,7 +53,7 @@ GROUPS = [
     ]),
     ("Shopping", "Restocks are bought on the next loop after they appear.", [
         ("shop", "seed", "Seed stall", "Buy every seed left at each restock"),
-        ("shop", "egg", "Egg stall", "Buy every egg left at each restock"),
+        ("shop", "egg", "Egg stall", "Buy eggs at each restock, within the limits under Eggs"),
         ("shop", "tool", "Tool stall", "Only tools the bot uses; never buildings or one-use items"),
         ("toggle", "buy_event_shops", "Event stalls",
          "Weather shops (Rain, Snow, Dawn, Amber, Thunder) and Spooky while their event is on"),
@@ -66,6 +70,13 @@ GROUPS = [
     ]),
     ("Eggs", "Every hatch is a roll for a Gold or Rainbow pet.", [
         ("num", "egg_tiles", "Egg tiles", "Tiles kept growing eggs", 1, 0, 60, _plain, 1),
+        ("num", "egg_coin_reserve", "Eggs never spend below",
+         "Coins egg buying can't touch. Seeds still can", 1_000_000_000, 0, 1_000_000_000_000, _coins, 1),
+        ("num", "egg_stock_days", "Stock eggs for",
+         "Days of hatching to keep of each egg. 0 = no limit", 1, 0, 30, _days, 1),
+        ("num", "egg_max_cost_per_entry", "Most to pay per Journal entry",
+         "Journal focus: skip eggs that cost more per expected new entry, unless one of their pets was never logged. "
+         "0 = no limit", 500_000_000, 0, 100_000_000_000, _coins, 1),
         ("num", "big_egg_share", "Big egg share",
          "The rest hatch the fastest egg for more rolls", 5, 0, 100, _pct, 100),
     ]),
@@ -82,7 +93,7 @@ GROUPS = [
 
 INT_KEYS = {"hold_for_gold_min_base_price", "cheap_crop_value", "sell_when_produce_count", "min_coins_to_keep",
             "food_tiles_per_pet", "egg_tiles", "spare_granters_to_keep", "journal_tiles",
-            "max_held_for_stamp"}
+            "max_held_for_stamp", "egg_coin_reserve", "egg_max_cost_per_entry"}
 
 
 class ChoiceSwitcher(QWidget):
