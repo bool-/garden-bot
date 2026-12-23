@@ -1,5 +1,7 @@
 """Eggs: grow and hatch eggs; every hatch is a roll for a Gold/Rainbow pet."""
 
+import math
+
 from .common import *  # noqa: F401,F403
 from .common import _now_ms  # noqa: F401
 
@@ -69,6 +71,25 @@ class EggsMixin:
             gain += sum(aw / ab_total for a, aw in ab_w.items() if a not in abilities)
             value += (w / total) * gain
         return value
+
+    def _egg_buy_limit(self, s, egg_id: str, coins: int) -> int:
+        """Most of this egg worth buying now, given the balance left to spend."""
+        info = eco.EGGS.get(egg_id) or {}
+        price = info.get("price") or 0
+        limit = 10 ** 9
+        if self.egg_stock_days > 0:
+            # What the egg tiles could hatch in that time, growing nothing else.
+            per_tile = self.egg_stock_days * 86400 / max(1, eco.egg_hatch_seconds(egg_id))
+            held = sum(int(i.get("quantity", 1)) for i in s["items"] if i.get("eggId") == egg_id)
+            limit = math.ceil(self.effective_egg_tiles * per_tile) - held
+        if price and self.egg_coin_reserve > 0:
+            limit = min(limit, int((coins - self.egg_coin_reserve) // price))
+        if (self.egg_max_cost_per_entry > 0 and self.journal_first_active and self._journal_active(s)
+                and price > self.egg_max_cost_per_entry * self._egg_journal_value(s, egg_id)):
+            logged = self._journal(s).get("pets") or {}
+            if all(species in logged for species in info.get("weights") or {}):
+                return 0
+        return max(0, limit)
 
     def _choose_egg(self, s) -> Optional[str]:
         """Journal-first: every egg tile grows the egg that logs the most per
