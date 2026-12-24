@@ -8,6 +8,7 @@ from .eggs import EggsMixin
 from .garden import GardenMixin
 from .hatchteam import HatchTeamMixin
 from .journal import JournalMixin
+from .milestones import MilestonesMixin
 from .pets import PetsMixin
 from .selling import SellingMixin
 from .shopping import ShoppingMixin
@@ -17,7 +18,7 @@ from .thundercharge import ThunderchargeMixin
 
 
 class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin,
-            ThunderchargeMixin, HatchTeamMixin):
+            ThunderchargeMixin, HatchTeamMixin, MilestonesMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -45,6 +46,8 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._hatch_errand = self._load_errand("hatch_errand")  # hatch-boost swaps to undo
         self._hatch_last_at = 0.0
         self._hatch_boost_off_until = 0.0
+        self._claim_pending = None  # (species, milestone, reward, time sent)
+        self._claim_off_until = 0.0
         self._thunder_last_at = 0.0
         self._thunder_next_at = 0.0
         self._silo_tried_at = 0.0
@@ -442,10 +445,11 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "upgrade_step": "upgrading tiles", "harvest_cheap_step": "harvesting cheap crops",
                  "journal_step": "logging journal", "camera_step": "getting the Camera",
                  "hutch_step": "filling the hutch", "silo_step": "storing seeds",
-                 "potion_step": "using journal potions", "thundercharge_step": "thundercharging crops"}
+                 "potion_step": "using journal potions", "milestone_step": "claiming journal rewards", "thundercharge_step": "thundercharging crops"}
         if await self._handle_requests(s):
             return True
-        steps = [self.finish_hatch_errand, self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.thundercharge_step,
+        steps = [self.finish_hatch_errand, self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.milestone_step,
+                 self.thundercharge_step,
                  self.potion_step,
                  self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step,
                  self.sell_pets_step, self.hatch_step,
