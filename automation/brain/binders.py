@@ -87,7 +87,8 @@ class BindersMixin:
         out = []
         for t, target in rings.items():
             obj = s["garden"].get(str(t))
-            if not obj or obj.get("objectType") != "plant" or self._protected_plant(obj):
+            if not obj or obj.get("objectType") != "plant" or self._protected_plant(obj) \
+                    or self._holds_rare(s, obj):
                 continue
             if target not in self._logged_crop_variants(s, obj.get("species")):
                 continue  # still useful here

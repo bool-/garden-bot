@@ -92,7 +92,10 @@ class ShoppingMixin:
                     if left <= 0:
                         continue
                 if key not in held:
-                    if free_slots <= 0:
+                    # Seeds about to leave the shop may use the reserved slots.
+                    last_chance = kind == "Seed" and eco.leaving_soon(key, s["now"]) \
+                        and free_slots + BAG_SLOTS_RESERVED > 1
+                    if free_slots <= 0 and not last_chance:
                         continue
                     free_slots -= 1
                 if (kind == "Seed" and eco.CROPS.get(key, {}).get("webUnavailable")) or (

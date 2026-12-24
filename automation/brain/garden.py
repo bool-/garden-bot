@@ -43,6 +43,8 @@ class GardenMixin:
                     continue  # pet food; a Gold/Rainbow-stamped one is sold like any money crop
                 if key in held:
                     continue  # wait for a Gold/Rainbow stamp
+                if self._rare_kept(s, sl):
+                    continue  # Journal: no seed for it, so it waits for its other variants
                 if sp in hunt and not eco.has_growth_mutation(muts) \
                         and holder.get(sp, (True, int(tile_id)))[1] == int(tile_id) and self._can_still_log(s, sp, muts):
                     continue  # Journal: wait for the stamp this species hasn't logged
@@ -158,7 +160,7 @@ class GardenMixin:
                 return ("seed", todo[0])
         # Journal: a few more tiles of patch species for their rare form.
         for sp in self._patch_hunt(s):
-            if sum(1 for o in s["garden"].values() if (o or {}).get("species") == sp) < PATCH_TILES:
+            if self._patch_tiles(s, sp) < PATCH_TILES:
                 return ("seed", sp)
         if len(self._egg_tiles(s)) < self.effective_egg_tiles:
             egg = self._choose_egg(s)
@@ -234,7 +236,7 @@ class GardenMixin:
         for food in self._food_plan(s).values():
             food_need[food] = food_need.get(food, 0) + self.food_tiles_per_pet
         need += sum(max(0, n - planted.get(f, 0)) for f, n in food_need.items())
-        need += sum(max(0, PATCH_TILES - planted.get(sp, 0) - (sp in hunt and sp not in growing)) for sp in patches)
+        need += sum(max(0, PATCH_TILES - self._patch_tiles(s, sp) - (sp in hunt and sp not in growing)) for sp in patches)
         if not need:
             return []
         # Tiles each species needs; what it grows beyond that may go.
@@ -253,7 +255,7 @@ class GardenMixin:
         for tile_id, obj in s["garden"].items():
             if (obj or {}).get("objectType") != "plant" or planted[obj.get("species")] <= keep.get(obj.get("species"), 0):
                 continue
-            if int(tile_id) in rings or self._protected_plant(obj):
+            if int(tile_id) in rings or self._protected_plant(obj) or self._holds_rare(s, obj):
                 continue
             sp = obj.get("species")
             if sp not in held_seeds and (eco.CROPS.get(sp) or {}).get("seedPrice", 0) >= COSTLY_SEED_PRICE:
@@ -297,7 +299,7 @@ class GardenMixin:
             if sp in food or sp == best or eco.base_price(sp) >= self.hold_min_base:
                 continue
             if sp in self._journal_wanted_species(s) or sp in self._variant_hunt_species(s) \
-                    or sp in self._patch_hunt(s):
+                    or sp in self._patch_hunt(s) or self._holds_rare(s, obj):
                 continue  # let it ripen and get logged first
             if eco.planting_score(sp) * self.upgrade_factor > best_score:
                 continue

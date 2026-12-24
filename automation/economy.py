@@ -71,6 +71,7 @@ CHARGED_FROM = {"Dawncharged": "Dawnlit", "Ambercharged": "Ambershine", "Thunder
 RARE_PATCH = {"Daisy": "PurpleDaisy", "Clover": "FourLeafClover", "Snowdrop": "SnowdropDouble",
               "Cattail": "VariegatedCattail", "Emberbloom": "Embercrown", "Foxfire": "Witchfire",
               "ScrubFir": "ScrubFirDecorated", "Enoki": "VelvetEnoki"}
+RARE_FORMS = {rare: patch for patch, rare in RARE_PATCH.items()}
 VARIANT_GRANTERS = {"GoldGranter": "Gold", "RainbowGranter": "Rainbow",
                     "ThunderstruckGranter": "Thunderstruck", "SnowGranter": "Chilled",
                     "FrostGranter": "Frozen", "DawnlitGranter": "Dawnlit",
@@ -114,6 +115,15 @@ def crop_value(species: str, size=50, mutations: Optional[List[str]] = None) -> 
     if not crop:
         return 0
     return round(crop["baseSellPrice"] * size_multiplier(species, size) * mutation_multiplier(mutations or []))
+
+
+SEASON_MS = 60 * 86400 * 1000
+
+
+def leaving_soon(species: str, now_ms: int) -> bool:
+    """Its seed is on sale now but goes away within 60 days (the winter crops)."""
+    ends = (CROPS.get(species) or {}).get("saleEndsAt")
+    return bool(ends) and now_ms < ends <= now_ms + SEASON_MS
 
 
 def base_price(species: str) -> int:

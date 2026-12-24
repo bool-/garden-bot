@@ -25,6 +25,10 @@ from .journal import CHARGED_VARIANTS
 SILO = "SeedSilo"
 CHARGED_SEEDS = 20  # enough stock of a species grown only for charged variants
 PATCH_SEEDS = 200  # ... or for a rare patch form (cheap seeds)
+# Seeds that leave the shop soon can still be planted afterwards, so what
+# matters is having enough of them before the sale ends.
+SEASON_SEEDS = 100
+SEASON_PATCH_SEEDS = 600  # 3-5 crops each, against a rare crop every ~250
 HUTCH = "PetHutch"
 SILO_DUST_PRICE = 10_000
 BOARDWALK_TILES = 76  # 23 x 12 border plus the middle column
@@ -110,7 +114,11 @@ class StorageMixin:
             if sp not in produce or sp in food or sp in best or goal - self._logged_crop_variants(s, sp):
                 continue
             cheap = (eco.CROPS.get(sp) or {}).get("seedPrice", 0) <= 1_000_000
-            if held >= (PATCH_SEEDS if sp in patches and cheap else CHARGED_SEEDS):
+            if eco.leaving_soon(sp, s["now"]) and cheap:
+                enough = SEASON_PATCH_SEEDS if sp in patches else SEASON_SEEDS
+            else:
+                enough = PATCH_SEEDS if sp in patches and cheap else CHARGED_SEEDS
+            if held >= enough:
                 out.add(sp)
         return out
 
@@ -224,7 +232,8 @@ class StorageMixin:
             return None
         stored = [i for i in hutch.get("items") or [] if i.get("itemType") == "Pet"]
         room = int(hutch.get("capacitySlots") or 0) - len(stored) - room_used
-        originals = self._original_pets or set()
+        # Hatch-boost pets are kept like the account's own: see hatchteam.py.
+        originals = (self._original_pets or set()) | self._hatch_booster_ids(s)
         rank = lambda p: (eco.pet_score(p), float(p.get("targetScale") or 0))  # noqa: E731
         for p in sorted(self._inventory_pets(s), key=rank, reverse=True):
             sp = p.get("petSpecies")

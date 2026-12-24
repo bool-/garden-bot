@@ -182,6 +182,10 @@ class PetsMixin:
                 if p["id"] not in out and self._pet_new(s, p):
                     out[p["id"]] = "Not in the Journal yet"
         out.update(self._spare_granters(s, set(out)))
+        boosters = self._hatch_booster_ids(s)
+        for p in self._inventory_pets(s):
+            if p["id"] in boosters:
+                out.setdefault(p["id"], "Hatch booster")
         return out
 
     def _bench_keep_ids(self, s) -> set:

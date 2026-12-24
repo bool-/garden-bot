@@ -161,8 +161,10 @@ class JournalCompletionTest(unittest.TestCase):
         self.assertEqual(order, ["Clover"] * 3 + ["Daisy"] * 3)
         self.assertFalse({"Daisy", "Clover"} & self.brain._unused_seed_species(s, {"Daisy", "Clover"}))
 
-    def test_patch_hunt_ends_once_the_rare_form_is_logged(self):
+    def test_patch_hunt_ends_once_the_rare_form_has_every_variant(self):
         s = self.snap({"Daisy": ALL, "PurpleDaisy": ["Normal"]}, seeds=["Daisy"])
+        self.assertEqual(self.brain._patch_hunt(s), ["Daisy"])
+        s = self.snap({"Daisy": ALL, "PurpleDaisy": ALL}, seeds=["Daisy"])
         self.assertEqual(self.brain._patch_hunt(s), [])
 
     def test_a_hunted_money_crop_is_still_harvested(self):

@@ -6,6 +6,7 @@ from .common import *  # noqa: F401,F403
 from .common import _now_ms  # noqa: F401
 from .eggs import EggsMixin
 from .garden import GardenMixin
+from .hatchteam import HatchTeamMixin
 from .journal import JournalMixin
 from .pets import PetsMixin
 from .selling import SellingMixin
@@ -16,7 +17,7 @@ from .thundercharge import ThunderchargeMixin
 
 
 class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin,
-            ThunderchargeMixin):
+            ThunderchargeMixin, HatchTeamMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -41,6 +42,9 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._unbuyable = self._load_unbuyable()
         self._potion_pending = {}  # (species, mutation) -> time a potion was used
         self._thunder_errand = self._load_errand()  # wolf swap a restart cut short
+        self._hatch_errand = self._load_errand("hatch_errand")  # hatch-boost swaps to undo
+        self._hatch_last_at = 0.0
+        self._hatch_boost_off_until = 0.0
         self._thunder_last_at = 0.0
         self._thunder_next_at = 0.0
         self._silo_tried_at = 0.0
@@ -298,6 +302,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                                for o in s["garden"].values())
         done = not self._journal_wanted_species(s) and not unlogged_eggs and not growing_unlogged \
             and not self._journal_targets(s) and not self._variant_hunt_species(s, any_focus=True) \
+            and not self._patch_hunt(s, any_focus=True) \
             and not any(self._ring_needs(s, t) for t in set(self._binder_rings(s, any_focus=True).values()))
         if done and not self._journal_done:
             self._log("journal: nothing left the bot can log, switching to profit")
@@ -426,7 +431,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
             self.last_plan = plan
         names = {"care_for_pets": "feeding pets", "improve_team_step": "improving team",
                  "shop_if_restocked": "shopping", "sell_if_needed": "selling",
-                 "sell_pets_step": "selling pets", "hatch_step": "hatching eggs",
+                 "sell_pets_step": "selling pets", "hatch_step": "hatching eggs", "finish_hatch_errand": "restoring the team",
                  "harvest_valuable_step": "harvesting", "plant_step": "planting",
                  "upgrade_step": "upgrading tiles", "harvest_cheap_step": "harvesting cheap crops",
                  "journal_step": "logging journal", "camera_step": "getting the Camera",
@@ -434,7 +439,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "potion_step": "using journal potions", "thundercharge_step": "thundercharging crops"}
         if await self._handle_requests(s):
             return True
-        steps = [self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.thundercharge_step,
+        steps = [self.finish_hatch_errand, self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.thundercharge_step,
                  self.potion_step,
                  self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step,
                  self.sell_pets_step, self.hatch_step,
@@ -444,7 +449,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
             # Full bag: every harvest (pet food included) is rejected until
             # something is sold, so make room first. Log new Journal entries
             # before that (LogItem needs no room) so nothing is sold unlogged.
-            first = [self.journal_step, self.sell_pets_step, self.sell_if_needed]
+            first = [self.finish_hatch_errand, self.journal_step, self.sell_pets_step, self.sell_if_needed]
             steps = first + [x for x in steps if x not in first]
         for step in steps:
             self.action = names.get(step.__name__, step.__name__)

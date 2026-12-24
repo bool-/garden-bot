@@ -73,23 +73,23 @@ class ThunderchargeMixin:
 
     # ---------------------------------------------------- unfinished errand
     @staticmethod
-    def _save_errand(errand: Optional[dict]):
+    def _save_errand(errand: Optional[dict], key: str = "thunder_errand"):
         try:
             with open(STATE_FILE, encoding="utf-8") as f:
                 state = json.load(f)
         except (OSError, ValueError):
             state = {}
         if errand:
-            state["thunder_errand"] = errand
+            state[key] = errand
         else:
-            state.pop("thunder_errand", None)
+            state.pop(key, None)
         write_private_json(STATE_FILE, state)
 
     @staticmethod
-    def _load_errand() -> Optional[dict]:
+    def _load_errand(key: str = "thunder_errand") -> Optional[dict]:
         try:
             with open(STATE_FILE, encoding="utf-8") as f:
-                return json.load(f).get("thunder_errand")
+                return json.load(f).get(key)
         except (OSError, ValueError):
             return None
 
