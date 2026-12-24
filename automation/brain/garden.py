@@ -7,6 +7,8 @@ from .journal import PATCH_TILES
 # A plant with no seed in the bag to regrow it isn't dug up for Journal room
 # when a new seed costs this much.
 COSTLY_SEED_PRICE = 200_000_000
+# What a stamped crop waits for: the strong mutation of either weather kind.
+WEATHER_WANTED = ("Frozen", "Thunderstruck", "Dawnlit", "Ambershine")
 
 
 class GardenMixin:
@@ -16,7 +18,7 @@ class GardenMixin:
         hold = self._has_granters(s)
         hunt = {sp for sp in self._variant_hunt_species(s) if self._stamp_wanted(s, sp)} if hold else set()
         rings = self._binder_rings(s)
-        held = self._stamp_holds(s) if hold else set()
+        held = (self._stamp_holds(s) if hold else set()) | self._weather_holds(s)
         # One tile per hunted species waits for its missing variants. The rest
         # keep being harvested: a money crop can fill a hundred tiles and still
         # lack a charged variant.
@@ -42,7 +44,7 @@ class GardenMixin:
                 if sp in food_species and not eco.has_growth_mutation(muts):
                     continue  # pet food; a Gold/Rainbow-stamped one is sold like any money crop
                 if key in held:
-                    continue  # wait for a Gold/Rainbow stamp
+                    continue  # wait for a Gold/Rainbow stamp, or for weather on a stamped crop
                 if self._rare_kept(s, sl):
                     continue  # Journal: no seed for it, so it waits for its other variants
                 if sp in hunt and not eco.has_growth_mutation(muts) \
@@ -76,6 +78,38 @@ class GardenMixin:
         if self.max_held > 0:
             cands = cands[: self.max_held]
         return {key for _, key in cands}
+
+    def _weather_holds(self, s) -> set:
+        """Ripe Gold/Rainbow crops worth leaving on the plant: weather only
+        lands on ripe crops, and it multiplies the stamp (a Rainbow x50 crop
+        that turns Frozen and Ambershine sells for x550). Each waits until it
+        has one mutation of both kinds, or the time limit. A crop that would
+        log a Journal entry now never waits, nor does one on a tile the
+        Journal needs back (binder rings, patch species)."""
+        since, holds = {}, set()
+        if self.weather_wait_h > 0:
+            rings, patches = self._binder_rings(s), set(self._patch_hunt(s))
+            for tile_id, obj in s["garden"].items():
+                if (obj or {}).get("objectType") != "plant" or int(tile_id) in rings:
+                    continue
+                for idx, sl in enumerate(obj.get("slots") or []):
+                    if not sl or s["now"] < sl.get("endTime", 0):
+                        continue
+                    sp, muts = sl.get("species"), sl.get("mutations") or []
+                    if sp in patches or obj.get("species") in patches or eco.base_price(sp) < self.hold_min_base \
+                            or not eco.has_growth_mutation(muts):
+                        continue
+                    key = (int(tile_id), idx, sl.get("endTime", 0))
+                    since[key] = self._stamped_since.get(key, s["now"])
+                    if not any(eco.can_gain(muts, v) for v in WEATHER_WANTED):
+                        continue
+                    if s["now"] - since[key] >= self.weather_wait_h * 3_600_000:
+                        continue
+                    if self._journal_active(s) and self._crop_new(s, sp, sl.get("size", 50), muts):
+                        continue
+                    holds.add((int(tile_id), idx))
+        self._stamped_since = since
+        return holds
 
     async def harvest_valuable_step(self, s) -> bool:
         return await self.harvest_batch_step(s, cheap=False)

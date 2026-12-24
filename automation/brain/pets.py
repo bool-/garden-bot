@@ -98,11 +98,28 @@ class PetsMixin:
         bag = self._inventory_pets(s)
         if not active or not bag:
             return [], []
+        rainbow = []
+        if self.rainbow_team:
+            # The best Rainbow granters take the slots first; what follows
+            # only decides the slots they leave over.
+            current = {p["id"] for p in active}
+            rainbow = [p for p in active + bag if "RainbowGranter" in (p.get("abilities") or [])]
+            rainbow.sort(key=lambda p: (-eco.pet_score(p), p["id"] not in current))
+            rainbow = rainbow[: len(active)]
+            chosen = {p["id"] for p in rainbow}
+            incoming = [p for p in rainbow if p["id"] not in current]
+            if incoming:
+                outgoing = sorted((p for p in active if p["id"] not in chosen), key=eco.pet_score)
+                return incoming, outgoing[: len(incoming)]
+            active = [p for p in active if p["id"] not in chosen]
+            bag = [p for p in bag if p["id"] not in chosen]
+            if not active or not bag:
+                return [], []
         if self.journal_first_active and self._journal_active(s):
             # Journal-first: field the stamping pets that log the most variants
             # (only stamps that can still land on a crop count).
             counts = self._missing_variant_counts(s, landable=True)
-            locked_active = [p for p in s["pets"] if p and p.get("id") in s["locked"]]
+            locked_active = [p for p in s["pets"] if p and p.get("id") in s["locked"]] + rainbow
             want = self._journal_team(active + bag, counts, len(active), {p["id"] for p in active}, locked_active)
             want_ids = {p["id"] for p in want}
             bag_ids = {p["id"] for p in bag}

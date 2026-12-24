@@ -51,6 +51,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._silo_bad_tiles = set()
         self._silo_last_place = None  # (shop, item key) the server rejected
         self._bag_full_logged_at = 0.0
+        self._stamped_since = {}  # (tile, slotIndex, endTime) -> when we first saw it ripe and stamped
         self._topping_up = set()  # pet ids being fed back to a full bar
 
     # ------------------------------------------------------------- settings
@@ -62,6 +63,11 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         # At most this many ripe crops wait for a Gold/Rainbow stamp (the most
         # valuable ones); the rest are harvested and sold. 0 = no limit.
         "max_held_for_stamp": ("max_held", int),
+        # A ripe Gold/Rainbow crop waits up to this many hours for the weather
+        # and lunar mutations it still lacks. 0 = harvest it once ripe.
+        "stamped_weather_wait_hours": ("weather_wait_h", float),
+        # Field Rainbow granters in every team slot, ahead of Journal pets.
+        "rainbow_team": ("rainbow_team", bool),
         "food_tiles_per_pet": ("food_tiles_per_pet", int),
         # Feed a pet only once its hunger bar drops below this share of full
         # (a starving pet is always fed).
@@ -103,7 +109,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
     }
     DEFAULTS = {
         "min_coins_to_keep": 0, "buy_shops": ["seed", "egg"], "hold_for_gold_min_base_price": 100_000,
-        "max_held_for_stamp": 20, "feed_pets_below": 0.8,
+        "max_held_for_stamp": 20, "stamped_weather_wait_hours": 72, "rainbow_team": False, "feed_pets_below": 0.8,
         "food_tiles_per_pet": 2, "sell_when_produce_count": 20, "sell_when_value_over": 5_000_000,
         "harvest_batch": 12, "never_plant": [], "never_harvest": [], "tools_to_buy": [], "egg_tiles": 8,
         "big_egg_share": 0.25, "cheap_crop_value": 10_000, "never_hatch": [], "sell_original_pets": False,
