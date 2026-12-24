@@ -122,7 +122,7 @@ class JournalCompletionTest(unittest.TestCase):
 
     def test_crop_that_cannot_gain_anything_is_released(self):
         s = self.snap({"Corn": UNCHARGED}, seeds=["Corn", "Sunflower"], garden={
-            "3": plant("Corn", "Dawnlit", "Frozen"), "4": plant("Corn", "Frozen"),
+            "3": plant("Corn", "Dawnlit", "Frozen"),
             "5": plant("Corn", "Dawncharged", "Frozen")})
         self.assertEqual([t for t, _, _ in self.brain._harvest_targets(s)], [5])
 
@@ -164,6 +164,17 @@ class JournalCompletionTest(unittest.TestCase):
     def test_patch_hunt_ends_once_the_rare_form_is_logged(self):
         s = self.snap({"Daisy": ALL, "PurpleDaisy": ["Normal"]}, seeds=["Daisy"])
         self.assertEqual(self.brain._patch_hunt(s), [])
+
+    def test_a_hunted_money_crop_is_still_harvested(self):
+        s = self.snap({"Sunflower": UNCHARGED, "Corn": ["Normal"]}, seeds=["Sunflower", "Corn"],
+                      garden={str(t): plant("Sunflower") for t in range(200)})
+        self.assertEqual(len(self.brain._harvest_targets(s)), 200 - self.brain.max_held)
+        self.assertTrue(self.brain._journal_room_candidates(s))  # and makes room for Corn
+
+    def test_the_held_tile_is_one_that_can_still_log(self):
+        s = self.snap({"Corn": [v for v in ALL if v != "Thundercharged"]}, seeds=["Corn", "Sunflower"],
+                      garden={"3": plant("Corn", "Frozen"), "4": plant("Corn"), "5": plant("Corn")})
+        self.assertEqual(sorted(t for t, _, _ in self.brain._harvest_targets(s)), [3, 5])
 
     def test_only_one_patch_tile_is_held(self):
         s = self.snap({"Daisy": UNCHARGED}, seeds=["Daisy", "Sunflower"],

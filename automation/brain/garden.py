@@ -13,14 +13,16 @@ class GardenMixin:
         hunt = {sp for sp in self._variant_hunt_species(s) if self._stamp_wanted(s, sp)} if hold else set()
         rings = self._binder_rings(s)
         held = self._stamp_holds(s) if hold else set()
-        # Patch species hunted for their rare form must keep being harvested and
-        # replanted (each new crop is a roll): one tile at most holds its crops.
-        patches = set(self._patch_hunt(s))
-        holder: Dict[str, int] = {}
+        # One tile per hunted species waits for its missing variants. The rest
+        # keep being harvested: a money crop can fill a hundred tiles and still
+        # lack a charged variant.
+        holder: Dict[str, Tuple[bool, int]] = {}
         for tile_id, obj in s["garden"].items():
             sp = (obj or {}).get("species")
-            if sp in patches:
-                holder[sp] = min(int(tile_id), holder.get(sp, GARDEN_TILES))
+            if sp in hunt:
+                useless = not any(sl and self._can_still_log(s, sp, sl.get("mutations") or [])
+                                  for sl in obj.get("slots") or [])
+                holder[sp] = min((useless, int(tile_id)), holder.get(sp, (True, GARDEN_TILES)))
         out = []
         for tile_id, obj in s["garden"].items():
             if (obj or {}).get("objectType") != "plant":
@@ -38,7 +40,7 @@ class GardenMixin:
                 if key in held:
                     continue  # wait for a Gold/Rainbow stamp
                 if sp in hunt and not eco.has_growth_mutation(muts) \
-                        and holder.get(sp, int(tile_id)) == int(tile_id) and self._can_still_log(s, sp, muts):
+                        and holder.get(sp, (True, int(tile_id)))[1] == int(tile_id) and self._can_still_log(s, sp, muts):
                     continue  # Journal: wait for the stamp this species hasn't logged
                 if int(tile_id) in rings and self._ring_species_wanted(s, int(tile_id)):
                     continue  # Journal: next to a binder, waiting for its lunar weather
@@ -231,20 +233,26 @@ class GardenMixin:
         need += sum(max(0, PATCH_TILES - planted.get(sp, 0) - (sp in hunt and sp not in growing)) for sp in patches)
         if not need:
             return []
-        keep = hunt | set(patches) | set(self._food_plan(s).values()) | self._journal_wanted_species(s)
+        # Tiles each species needs; what it grows beyond that may go.
+        keep = {sp: 1 for sp in hunt | self._journal_wanted_species(s)}
+        for sp in patches:
+            keep[sp] = PATCH_TILES + (sp in hunt)
+        for food, n in food_need.items():
+            keep[food] = max(keep.get(food, 0), n)
         rings = self._binder_rings(s)
         # No seed left to regrow it: spare one plant of a species that can still
         # log something.
         goal, held_seeds = self._variant_goal(s), self._usable_seeds(s)
         spared = set()
         priced = []
+        extra: Dict[str, List[Tuple[int, int]]] = {}  # tiles of the species in keep
         for tile_id, obj in s["garden"].items():
-            if (obj or {}).get("objectType") != "plant" or obj.get("species") in keep:
+            if (obj or {}).get("objectType") != "plant" or planted[obj.get("species")] <= keep.get(obj.get("species"), 0):
                 continue
             if int(tile_id) in rings or self._protected_plant(obj):
                 continue
             sp = obj.get("species")
-            if sp not in held_seeds and sp not in spared and goal - self._logged_crop_variants(s, sp):
+            if sp not in keep and sp not in held_seeds and sp not in spared and goal - self._logged_crop_variants(s, sp):
                 spared.add(sp)
                 continue
             slots = [x for x in obj.get("slots") or [] if x]
@@ -252,7 +260,10 @@ class GardenMixin:
                 continue
             value = sum(eco.crop_value(x.get("species"), x.get("size", 50), x.get("mutations")) for x in slots)
             value += (eco.CROPS.get(obj.get("species")) or {}).get("seedPrice", 0)  # cost to replant
-            priced.append((value, int(tile_id)))
+            (extra.setdefault(sp, []) if sp in keep else priced).append((value, int(tile_id)))
+        for sp, tiles in extra.items():
+            tiles.sort()
+            priced += tiles[: planted[sp] - keep[sp]]  # the most valuable ones stay
         priced.sort()
         return [t for _, t in priced[: min(need, self.upgrade_per_tick)]]
 
