@@ -20,8 +20,11 @@ localTileIndex, decorId, rotation}.
 """
 
 from .common import *  # noqa: F401,F403
+from .journal import CHARGED_VARIANTS
 
 SILO = "SeedSilo"
+CHARGED_SEEDS = 20  # enough stock of a species grown only for charged variants
+PATCH_SEEDS = 200  # ... or for a rare patch form (cheap seeds)
 HUTCH = "PetHutch"
 SILO_DUST_PRICE = 10_000
 BOARDWALK_TILES = 76  # 23 x 12 border plus the middle column
@@ -54,12 +57,15 @@ class StorageMixin:
         goal = self._variant_goal(s) if self._journal_active(s) else set()
         food_now = set(self._food_plan(s).values())
         team = [p.get("petSpecies") for p in s["pets"] if p]
+        patches = set(self._rare_patches_missing(s))
         out = set()
         for sp in candidates:
             if sp not in produce or sp not in eco.CROPS:
                 continue  # never logged: the Journal wants it
             if goal - self._logged_crop_variants(s, sp):
                 continue  # still hunting a variant on it
+            if sp in patches:
+                continue  # still rolling for its rare form
             pool = held | {sp}
             # Beyond food, Journal tiles and eggs the bot only plants its best
             # seed; keep the top two so the money field never runs dry.
@@ -85,7 +91,28 @@ class StorageMixin:
             return set()
         silo = self._storage(s, SILO)
         stored = {i.get("species") for i in (silo or {}).get("items") or [] if i.get("itemType") == "Seed"}
-        return stored | self._unused_seed_species(s, set(eco.CROPS) | set(self._usable_seeds(s)))
+        return stored | self._unused_seed_species(s, set(eco.CROPS) | set(self._usable_seeds(s))) \
+            | self._enough_seeds(s)
+
+    def _enough_seeds(self, s) -> set:
+        """Species grown only for charged variants or a rare patch form need a
+        few tiles, not every restock's whole stock: stop at a small supply."""
+        if not (self.journal_first_active and self._journal_active(s)):
+            return set()
+        seeds = self._usable_seeds(s)
+        food = set(self._food_plan(s).values())
+        best = set(sorted(seeds, key=eco.planting_score, reverse=True)[:2])
+        produce = self._journal(s).get("produce") or {}
+        goal = self._variant_goal(s) - CHARGED_VARIANTS
+        patches = set(self._rare_patches_missing(s))
+        out = set()
+        for sp, held in seeds.items():
+            if sp not in produce or sp in food or sp in best or goal - self._logged_crop_variants(s, sp):
+                continue
+            cheap = (eco.CROPS.get(sp) or {}).get("seedPrice", 0) <= 1_000_000
+            if held >= (PATCH_SEEDS if sp in patches and cheap else CHARGED_SEEDS):
+                out.add(sp)
+        return out
 
     # ------------------------------------------------------------- seed silo
     async def silo_step(self, s) -> bool:
@@ -131,8 +158,9 @@ class StorageMixin:
             return []
         free = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
         goal = self._variant_goal(s)
+        patches = set(self._rare_patches_missing(s))
         want = [i.get("species") for i in stored
-                if goal - self._logged_crop_variants(s, i.get("species"))]
+                if i.get("species") in patches or goal - self._logged_crop_variants(s, i.get("species"))]
         return want[: max(0, free)]
 
     async def _buy_silo(self, s) -> bool:

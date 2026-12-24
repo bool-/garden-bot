@@ -57,10 +57,20 @@ GRANTER_ABILITIES = {"GoldGranter", "RainbowGranter"}
 POTION_MUTATIONS = {"GoldPotion": "Gold", "RainbowPotion": "Rainbow", "WetPotion": "Wet",
                     "ChilledPotion": "Chilled", "FrozenPotion": "Frozen", "DawnlitPotion": "Dawnlit",
                     "AmberlitPotion": "Ambershine", "ThunderstruckPotion": "Thunderstruck",
-                    "ThunderchargedPotion": "Thundercharged", "DawnchargedPotion": "Dawncharged",
-                    "AmberchargedPotion": "Ambercharged"}
-# Coin prices from the client tool table (others are event-shop or credits).
-POTION_COIN_PRICES = {"GoldPotion": 1_000_000_006, "ChilledPotion": 100_000, "FrozenPotion": 1_000_000}
+                    "ThunderchargedPotion": "Thundercharged", "DawnboundPotion": "Dawncharged",
+                    "AmberboundPotion": "Ambercharged"}
+# Coin prices from the client tool table (build 2540).
+POTION_COIN_PRICES = {"GoldPotion": 250_000_000, "ChilledPotion": 150_000, "FrozenPotion": 800_000,
+                      "DawnlitPotion": 400_000, "AmberlitPotion": 1_000_000, "ThunderstruckPotion": 600_000,
+                      "ThunderchargedPotion": 70_000_000, "DawnboundPotion": 75_000_000,
+                      "AmberboundPotion": 100_000_000}
+# Charged variant -> the variant it upgrades (and replaces) on a crop.
+CHARGED_FROM = {"Dawncharged": "Dawnlit", "Ambercharged": "Ambershine", "Thundercharged": "Thunderstruck"}
+# Patch species -> its rare form. Every patch crop has a 0.4% chance to come
+# out rare, guaranteed on the 500th miss in a row (client table, build 2540).
+RARE_PATCH = {"Daisy": "PurpleDaisy", "Clover": "FourLeafClover", "Snowdrop": "SnowdropDouble",
+              "Cattail": "VariegatedCattail", "Emberbloom": "Embercrown", "Foxfire": "Witchfire",
+              "ScrubFir": "ScrubFirDecorated", "Enoki": "VelvetEnoki"}
 VARIANT_GRANTERS = {"GoldGranter": "Gold", "RainbowGranter": "Rainbow",
                     "ThunderstruckGranter": "Thunderstruck", "SnowGranter": "Chilled",
                     "FrostGranter": "Frozen", "DawnlitGranter": "Dawnlit",
@@ -83,6 +93,20 @@ def mutation_multiplier(mutations: List[str]) -> float:
     others = [m for m in mutations if m in MUTATIONS and m not in GROWTH_MUTATIONS]
     g = MUTATIONS[growth]["coinMultiplier"] if growth else 1
     return g * (1 + sum(MUTATIONS[m]["coinMultiplier"] for m in others) - len(others))
+
+
+def can_gain(mutations: List[str], new: str) -> bool:
+    """Whether a crop carrying these mutations can still get `new`. Same rules
+    as the client: one mutation per group, except that Wet and Chilled combine
+    into Frozen and a charged variant replaces its source."""
+    muts = mutations or []
+    if new in muts:
+        return False
+    group = (MUTATIONS.get(new) or {}).get("group")
+    replaces = {"Wet": {"Chilled"}, "Chilled": {"Wet"}, "Frozen": {"Wet", "Chilled"}}.get(new, set())
+    if new in CHARGED_FROM:
+        replaces = {CHARGED_FROM[new]}
+    return not any((MUTATIONS.get(m) or {}).get("group") == group and m not in replaces for m in muts)
 
 
 def crop_value(species: str, size=50, mutations: Optional[List[str]] = None) -> int:
