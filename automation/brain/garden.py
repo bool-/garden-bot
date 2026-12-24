@@ -4,6 +4,10 @@ from .common import *  # noqa: F401,F403
 from .common import _now_ms  # noqa: F401
 from .journal import PATCH_TILES
 
+# A plant with no seed in the bag to regrow it isn't dug up for Journal room
+# when a new seed costs this much.
+COSTLY_SEED_PRICE = 200_000_000
+
 
 class GardenMixin:
     # --------------------------------------------------------------- harvest
@@ -252,6 +256,8 @@ class GardenMixin:
             if int(tile_id) in rings or self._protected_plant(obj):
                 continue
             sp = obj.get("species")
+            if sp not in held_seeds and (eco.CROPS.get(sp) or {}).get("seedPrice", 0) >= COSTLY_SEED_PRICE:
+                continue
             if sp not in keep and sp not in held_seeds and sp not in spared and goal - self._logged_crop_variants(s, sp):
                 spared.add(sp)
                 continue
@@ -311,9 +317,26 @@ class GardenMixin:
         if not tiles:
             return False
         removed = []
+        free = INVENTORY_CAPACITY - len(s["items"])
         for tile in tiles:
+            obj = s["garden"].get(str(tile)) or {}
+            slots = obj.get("slots") or []
+            ripe = [i for i, x in enumerate(slots) if x and s["now"] >= x.get("endTime", 0)
+                    and (tile, i) not in self._pending_harvest]
+            if len(ripe) > free:
+                continue  # no room to save its crops: leave it for a later pass
             if not await walk_to_tile(self.client, self.gs, tile):
                 break
+            # The shovel destroys whatever hangs on the plant: pick that first.
+            for i in ripe:
+                if not await self._harvest_slot(s, tile, i):
+                    return bool(removed)
+                free -= 1
+                await asyncio.sleep(random.uniform(0.3, 0.8))
+            if ripe and not eco.is_multi_harvest(obj.get("species")) and len(ripe) == len([x for x in slots if x]):
+                # A single-harvest plant is gone with its last crop.
+                removed.append(s["garden"].pop(str(tile)).get("species"))
+                continue
             await self._select(s, "Shovel")
             await self.client.send_command({"type": "RemoveGardenObject", "slot": tile, "slotType": "Dirt"})
             removed.append(s["garden"].pop(str(tile), {}).get("species"))

@@ -176,6 +176,36 @@ class JournalCompletionTest(unittest.TestCase):
                       garden={"3": plant("Corn", "Frozen"), "4": plant("Corn"), "5": plant("Corn")})
         self.assertEqual(sorted(t for t, _, _ in self.brain._harvest_targets(s)), [3, 5])
 
+    def dig(self, *plants, items=()):
+        garden = {str(t): plant("Sunflower") for t in range(200)}
+        garden.update({str(t): p for t, p in enumerate(plants)})
+        s = self.snap({"Sunflower": ["Normal"], "Corn": ["Normal"]}, seeds=["Corn", "Sunflower"], garden=garden, items=items)
+        with mock.patch.object(self.brain, "_upgrade_candidates", return_value=list(range(len(plants)))):
+            asyncio.run(self.brain.upgrade_step(s))
+        return [c["type"] for c in self.brain.client.sent if c["type"] in ("HarvestCrop", "RemoveGardenObject")]
+
+    def test_ripe_crops_are_picked_before_digging(self):
+        self.assertTrue(eco.is_multi_harvest("Tomato"))
+        self.assertFalse(eco.is_multi_harvest("Carrot"))
+        self.assertEqual(self.dig(plant("Tomato")), ["HarvestCrop", "RemoveGardenObject"])
+        self.brain = self.make()
+        self.assertEqual(self.dig(plant("Carrot")), ["HarvestCrop"])  # nothing left to dig
+        unripe = plant("Tomato")
+        unripe["slots"][0]["endTime"] = 99
+        self.brain = self.make()
+        self.assertEqual(self.dig(unripe), ["RemoveGardenObject"])
+
+    def test_nothing_is_dug_when_the_bag_cannot_take_its_crops(self):
+        full = [{"itemType": "Pet", "id": str(i)} for i in range(97)]
+        self.assertEqual(self.dig(plant("Tomato"), items=full), [])
+
+    def test_costly_plants_are_not_dug_for_journal_room(self):
+        for price, dug in ((250_000_000, False), (1000, True)):
+            with mock.patch.object(eco, "CROPS", {**eco.CROPS, "Tomato": {**eco.CROPS["Tomato"], "seedPrice": price}}):
+                s = self.snap({"Tomato": ALL, "Corn": ["Normal"], "Sunflower": ALL}, seeds=["Corn", "Sunflower"],
+                              garden={str(t): plant("Tomato" if t == 9 else "Starweaver") for t in range(200)})
+                self.assertEqual(9 in self.brain._journal_room_candidates(s), dug)
+
     def test_only_one_patch_tile_is_held(self):
         s = self.snap({"Daisy": UNCHARGED}, seeds=["Daisy", "Sunflower"],
                       garden={str(t): plant("Daisy") for t in (3, 4, 5)})
