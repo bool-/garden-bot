@@ -4,6 +4,7 @@ import math
 
 from .common import *  # noqa: F401,F403
 from .common import _now_ms  # noqa: F401
+from .hatchteam import HATCH_BATCH, HATCH_WAIT_MS
 
 
 class EggsMixin:
@@ -36,11 +37,21 @@ class EggsMixin:
         room = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
         if room <= 0:
             return False
+        team = self._hatch_team(s, ready)
+        if team:
+            # Worth swapping pets for a batch, not for each single egg.
+            waited = s["now"] - min(o.get("maturedAt") or s["now"] for _, o in ready)
+            if len(ready) < min(HATCH_BATCH, room) and waited < HATCH_WAIT_MS:
+                return False
+            return await self._boosted_hatch(s, ready, room, team)
+        return await self._hatch_eggs(s, ready, min(random.randint(2, 5), room)) > 0
+
+    async def _hatch_eggs(self, s, ready, count: int) -> int:
         slot_index = self.gs.get_user_slot_index()
         here = current_position(self.gs)
         ready.sort(key=lambda to: distance(here, tile_to_server(to[0], slot_index)) if here else to[0])
         hatched = 0
-        for tile, obj in ready[: min(random.randint(2, 5), room)]:
+        for tile, obj in ready[:count]:
             if not await walk_to_tile(self.client, self.gs, tile):
                 break
             await self.client.send_command({"type": "HatchEgg", "slot": tile})
@@ -49,7 +60,7 @@ class EggsMixin:
             await asyncio.sleep(random.uniform(0.6, 1.4))
         if hatched:
             self._log(f"hatched {hatched} egg(s)")
-        return hatched > 0
+        return hatched
 
     # Rough per-hatch odds for pet Journal variants (Gold matches the crop
     # base chance). No Max Weight: no pet reached max scale in 4,891 hatches,

@@ -156,26 +156,46 @@ class JournalMixin:
                 charged_only.append((sp, len(missing)))
         # What already grows keeps its tile; then the species missing the most.
         growing = {(o or {}).get("species") for o in s["garden"].values()}
-        charged_only.sort(key=lambda c: (c[0] not in growing, -c[1], c[0]))
+        charged_only.sort(key=lambda c: (c[0] not in growing, not eco.leaving_soon(c[0], s["now"]), -c[1], c[0]))
         return hunt | {sp for sp, _ in charged_only[:CHARGED_ONLY_TILES]}
 
-    def _rare_patches_missing(self, s) -> List[str]:
-        """Patch species whose rare form isn't logged, closest to the
-        guaranteed pull first."""
-        if not (self.journal_first_active and self._journal_active(s)):
+    def _rare_patches_missing(self, s, any_focus: bool = False) -> List[str]:
+        """Patch species whose rare form still lacks a Journal entry: never
+        logged first, then the ones about to leave the shop, then whichever is
+        closest to the guaranteed pull. One rare crop can't carry every
+        variant, so the rolling goes on after the first one."""
+        if not ((any_focus or self.journal_first_active) and self._journal_active(s)):
             return []
+        goal = self._variant_goal(s)
         produce = self._journal(s).get("produce") or {}
         pity = (s["data"].get("pityCounters") or {}).get("growSlot") or {}
 
         def misses(sp):
             return ((pity.get(sp) or {}).get("species") or {}).get(eco.RARE_PATCH[sp]) or 0
-        out = [sp for sp, rare in eco.RARE_PATCH.items() if sp in produce and rare not in produce]
-        return sorted(out, key=lambda sp: (-misses(sp), sp))
+        out = [sp for sp, rare in eco.RARE_PATCH.items()
+               if sp in produce and goal - self._logged_crop_variants(s, rare)]
+        return sorted(out, key=lambda sp: (eco.RARE_PATCH[sp] in produce, not eco.leaving_soon(sp, s["now"]),
+                                           -misses(sp), sp))
 
-    def _patch_hunt(self, s) -> List[str]:
+    def _patch_hunt(self, s, any_focus: bool = False) -> List[str]:
         """Patch species to grow several tiles of right now, for the rare form."""
         seeds = self._usable_seeds(s)
-        return [sp for sp in self._rare_patches_missing(s) if sp in seeds][:PATCH_SPECIES]
+        return [sp for sp in self._rare_patches_missing(s, any_focus) if sp in seeds][:PATCH_SPECIES]
+
+    def _rare_kept(self, s, slot) -> bool:
+        """A rare patch crop that can still pick up a variant its species
+        lacks. There is no seed for it, so it stays on the plant until then."""
+        species = (slot or {}).get("species")
+        return species in eco.RARE_FORMS and self.journal_first_active and self._journal_active(s) \
+            and self._can_still_log(s, species, slot.get("mutations") or [])
+
+    def _holds_rare(self, s, obj) -> bool:
+        return any(self._rare_kept(s, sl) for sl in (obj or {}).get("slots") or [])
+
+    def _patch_tiles(self, s, species) -> int:
+        """Tiles rolling for the rare form (one held for a rare crop isn't)."""
+        return sum(1 for o in s["garden"].values()
+                   if (o or {}).get("species") == species and not self._holds_rare(s, o))
 
     def _variant_goal(self, s) -> set:
         """Crop variants a held tile can still pick up: Normal, whatever the
@@ -292,12 +312,16 @@ class JournalMixin:
         now = time.time()
         self._potion_pending = {k: t for k, t in self._potion_pending.items() if now - t < 900}
         out, used, dosed = [], {}, set()  # dosed: (tile, slot) given a potion this pass
+        # Potions are few: rare patch crops first (no seed to regrow them),
+        # then species about to leave the shop.
+        tiles = sorted(s["garden"].items(), key=lambda t: (
+            not self._holds_rare(s, t[1]), not eco.leaving_soon((t[1] or {}).get("species"), s["now"])))
         for tool, mutation in eco.POTION_MUTATIONS.items():
             if held.get(tool, 0) <= 0:
                 continue
             group = (eco.MUTATIONS.get(mutation) or {}).get("group")
             done_species = set()
-            for tile_id, obj in s["garden"].items():
+            for tile_id, obj in tiles:
                 if (obj or {}).get("objectType") != "plant":
                     continue
                 for idx, sl in enumerate(obj.get("slots") or []):
@@ -313,6 +337,9 @@ class JournalMixin:
                     if mutation in self._logged_crop_variants(s, sp):
                         continue
                     muts = sl.get("mutations") or []
+                    source = eco.CHARGED_FROM.get(mutation)
+                    if source and sp in eco.RARE_FORMS and source not in self._logged_crop_variants(s, sp):
+                        continue  # one rare crop can log the source first, then this
                     # Never combine or overwrite, except a charged variant
                     # landing on its own source (Dawnbound on Dawnlit).
                     if any((eco.MUTATIONS.get(m) or {}).get("group") == group

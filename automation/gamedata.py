@@ -20,6 +20,7 @@ import re
 import sys
 import time
 import urllib.request
+from datetime import datetime
 from typing import Dict, Optional
 
 from utils.constants import USER_AGENT
@@ -32,7 +33,7 @@ SITE = "https://magicgarden.gg"
 MAX_CHUNKS = 250
 # Bump when extract() gains fields the bot relies on: a cached file with an
 # older schema is re-extracted even if the game build hasn't changed.
-SCHEMA = 3
+SCHEMA = 4
 
 
 # ------------------------------------------------------------------ fetching
@@ -109,6 +110,47 @@ def _weights(body: str) -> Dict[str, float]:
                 out[k.strip()] = _num(v)
             except ValueError:
                 pass
+    return out
+
+
+def _dates(src: str) -> Dict[str, int]:
+    """variable -> epoch ms, for every `x=new Date(`...`)` in one chunk."""
+    out = {}
+    for name, iso in re.findall(r"([\w$]+)=new Date\([`\"']([^`\"']+)[`\"']\)", src):
+        try:
+            out[name] = int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
+        except ValueError:
+            pass
+    return out
+
+
+def _sale_ends(sources: Dict[str, str]) -> Dict[str, int]:
+    """Crop species and eggs sold for a limited time -> epoch ms sales end.
+    The tables name the date by a variable, usually imported from another chunk."""
+    names = lambda body: re.findall(r"([\w$]+)(?: as ([\w$]+))?", body)  # noqa: E731
+    # The import map renames chunks, but only the hash at the end differs.
+    stem = lambda path: re.sub(r"-[\w-]{8}\.js$", "", path.rsplit("/", 1)[-1])  # noqa: E731
+    out: Dict[str, int] = {}
+    for src in sources.values():
+        items = re.findall(r"([\w$]+):\{name:`[^`]*`,seed:\{[^}]*?expiryDate:([\w$]+)", src)
+        items += re.findall(r"(\w+Egg):\{sprite:[^{}]*\{[^{}]*\}[^{}]*(?:\{[^{}]*\}[^{}]*?)?expiryDate:([\w$]+)", src)
+        if not items:
+            continue
+        dates = _dates(src)
+        for body, path in re.findall(r"import\{([^}]*)\}from[\"'`]([^\"'`]+)[\"'`]", src):
+            other = sources.get(path.rsplit("/", 1)[-1])
+            if other is None:
+                same = [body_ for name, body_ in sources.items() if stem(name) == stem(path)]
+                if len(same) != 1:
+                    continue
+                other = same[0]
+            theirs, exported = _dates(other), {}
+            for block in re.findall(r"export\{([^}]*)\}", other):
+                exported.update({alias or name: name for name, alias in names(block)})
+            for name, alias in names(body):
+                if exported.get(name) in theirs:
+                    dates.setdefault(alias or name, theirs[exported[name]])
+        out.update({item: dates[var] for item, var in items if var in dates})
     return out
 
 
@@ -189,7 +231,13 @@ def extract(sources: Dict[str, str]) -> dict:
         r"(\w+):\{name:`([^`]+)`,trigger:`(\w+)`,(?:baseProbability:([\d.]+),)?baseParameters:\{([^}]*)\}", allsrc
     ):
         abilities[m.group(1)] = {"name": m.group(2), "trigger": m.group(3),
-                                 "baseProbability": _num(m.group(4)) if m.group(4) else None}
+                                 "baseProbability": _num(m.group(4)) if m.group(4) else None,
+                                 "parameters": _weights(m.group(5))}
+
+    for name, ends in _sale_ends(sources).items():
+        for table in (crops, eggs):
+            if name in table:
+                table[name]["saleEndsAt"] = ends
 
     zones: Dict[str, dict] = {}
     for m in re.finditer(
