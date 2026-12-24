@@ -19,6 +19,15 @@ from .common import *  # noqa: F401,F403
 
 
 WEATHER_VARIANTS = {"Wet", "Chilled", "Frozen", "Dawnlit", "Ambershine"}
+CHARGED_VARIANTS = set(eco.CHARGED_FROM)
+# Species missing nothing but charged variants get at most this many tiles at
+# a time. Those variants trickle in (two potions per event shop, a binder ring,
+# one Thundercharge per five minutes), so growing all of them at once would
+# only take tiles from the money crops that fund the Journal.
+CHARGED_ONLY_TILES = 16
+# Rare patch forms: tiles per patch species, and how many species at once.
+PATCH_TILES = 3
+PATCH_SPECIES = 4
 
 
 class JournalMixin:
@@ -138,8 +147,35 @@ class JournalMixin:
         # the garden, so those variants are worth a held tile too.
         goal = self._variant_goal(s)
         produce = self._journal(s).get("produce") or {}
-        return {sp for sp in self._usable_seeds(s)
-                if sp in produce and goal - self._logged_crop_variants(s, sp)}
+        hunt, charged_only = set(), []
+        for sp in self._usable_seeds(s):
+            missing = goal - self._logged_crop_variants(s, sp) if sp in produce else set()
+            if missing - CHARGED_VARIANTS:
+                hunt.add(sp)
+            elif missing:
+                charged_only.append((sp, len(missing)))
+        # What already grows keeps its tile; then the species missing the most.
+        growing = {(o or {}).get("species") for o in s["garden"].values()}
+        charged_only.sort(key=lambda c: (c[0] not in growing, -c[1], c[0]))
+        return hunt | {sp for sp, _ in charged_only[:CHARGED_ONLY_TILES]}
+
+    def _rare_patches_missing(self, s) -> List[str]:
+        """Patch species whose rare form isn't logged, closest to the
+        guaranteed pull first."""
+        if not (self.journal_first_active and self._journal_active(s)):
+            return []
+        produce = self._journal(s).get("produce") or {}
+        pity = (s["data"].get("pityCounters") or {}).get("growSlot") or {}
+
+        def misses(sp):
+            return ((pity.get(sp) or {}).get("species") or {}).get(eco.RARE_PATCH[sp]) or 0
+        out = [sp for sp, rare in eco.RARE_PATCH.items() if sp in produce and rare not in produce]
+        return sorted(out, key=lambda sp: (-misses(sp), sp))
+
+    def _patch_hunt(self, s) -> List[str]:
+        """Patch species to grow several tiles of right now, for the rare form."""
+        seeds = self._usable_seeds(s)
+        return [sp for sp in self._rare_patches_missing(s) if sp in seeds][:PATCH_SPECIES]
 
     def _variant_goal(self, s) -> set:
         """Crop variants a held tile can still pick up: Normal, whatever the
@@ -149,6 +185,12 @@ class JournalMixin:
         if any(a.startswith("ProduceScaleBoost") or a == "SnowyCropSizeBoost"
                for p in s["pets"] for a in (p or {}).get("abilities") or []):
             goal.add("Max Weight")
+        if self.journal_potions:
+            goal |= CHARGED_VARIANTS  # each has a potion in its event shop
+        else:
+            goal |= set(self._binder_rings(s, any_focus=True).values())
+            if self._thunder_pet(s):
+                goal.add("Thundercharged")
         return goal
 
     @staticmethod
@@ -231,6 +273,13 @@ class JournalMixin:
             return False
         return bool((self._variant_goal(s) - {"Normal"}) - self._logged_crop_variants(s, species))
 
+    def _can_still_log(self, s, species, mutations) -> bool:
+        """This very crop can still pick up a variant its species lacks. A
+        Frozen crop never turns Thunderstruck, so holding it for that would
+        block the tile for good."""
+        missing = (self._variant_goal(s) - {"Normal"}) - self._logged_crop_variants(s, species)
+        return any(v == "Max Weight" or eco.can_gain(mutations, v) for v in missing)
+
     # ------------------------------------------------------------ potions
     def _potion_targets(self, s) -> List[Tuple[str, str, int, int]]:
         """(toolId, mutation, tile, slot index): one held potion per crop
@@ -264,7 +313,10 @@ class JournalMixin:
                     if mutation in self._logged_crop_variants(s, sp):
                         continue
                     muts = sl.get("mutations") or []
-                    if any((eco.MUTATIONS.get(m) or {}).get("group") == group for m in muts):
+                    # Never combine or overwrite, except a charged variant
+                    # landing on its own source (Dawnbound on Dawnlit).
+                    if any((eco.MUTATIONS.get(m) or {}).get("group") == group
+                           and m != eco.CHARGED_FROM.get(mutation) for m in muts):
                         continue
                     # The server addresses a crop by its slotId, not list position.
                     out.append((tool, mutation, int(tile_id), sl.get("slotId", idx)))

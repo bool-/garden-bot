@@ -12,9 +12,11 @@ from .selling import SellingMixin
 from .shopping import ShoppingMixin
 from .storage import StorageMixin
 from .binders import BindersMixin
+from .thundercharge import ThunderchargeMixin
 
 
-class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin):
+class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin,
+            ThunderchargeMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -38,6 +40,9 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._data_build = str(eco.GAME.get("build"))
         self._unbuyable = self._load_unbuyable()
         self._potion_pending = {}  # (species, mutation) -> time a potion was used
+        self._thunder_errand = self._load_errand()  # wolf swap a restart cut short
+        self._thunder_last_at = 0.0
+        self._thunder_next_at = 0.0
         self._silo_tried_at = 0.0
         self._silo_bad_tiles = set()
         self._silo_last_place = None  # (shop, item key) the server rejected
@@ -426,10 +431,11 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "upgrade_step": "upgrading tiles", "harvest_cheap_step": "harvesting cheap crops",
                  "journal_step": "logging journal", "camera_step": "getting the Camera",
                  "hutch_step": "filling the hutch", "silo_step": "storing seeds",
-                 "potion_step": "using journal potions"}
+                 "potion_step": "using journal potions", "thundercharge_step": "thundercharging crops"}
         if await self._handle_requests(s):
             return True
-        steps = [self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.potion_step,
+        steps = [self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.thundercharge_step,
+                 self.potion_step,
                  self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step,
                  self.sell_pets_step, self.hatch_step,
                  self.harvest_valuable_step, self.plant_step, self.upgrade_step,

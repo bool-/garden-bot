@@ -32,7 +32,7 @@ SITE = "https://magicgarden.gg"
 MAX_CHUNKS = 250
 # Bump when extract() gains fields the bot relies on: a cached file with an
 # older schema is re-extracted even if the game build hasn't changed.
-SCHEMA = 2
+SCHEMA = 3
 
 
 # ------------------------------------------------------------------ fetching
@@ -144,7 +144,7 @@ def extract(sources: Dict[str, str]) -> dict:
         crops[m.group(1)] = crop
 
     pets = {}
-    pkeys = list(re.finditer(r"(\w+):\{name:`[^`]+`,coinsToFullyReplenishHunger:", allsrc))
+    pkeys = list(re.finditer(r"(\w+):\{name:`[^`]+`,(?:\w+:!0,)*coinsToFullyReplenishHunger:", allsrc))
     for i, m in enumerate(pkeys):
         end = pkeys[i + 1].start() if i + 1 < len(pkeys) else m.start() + 1500
         seg = allsrc[m.start(): min(end, m.start() + 1500)]

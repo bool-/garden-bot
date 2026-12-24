@@ -106,7 +106,11 @@ class EggsMixin:
         journal = self._journal_active(s)
         if self.journal_first_active and journal:
             rate = {e: self._egg_journal_value(s, e) / max(1, eco.egg_hatch_seconds(e)) for e in eggs}
-            best = max(eggs, key=lambda e: rate[e])
+            logged = self._journal(s).get("pets") or {}
+            # An egg that can still hatch a never-logged pet (the Phoenix) goes
+            # first; between equals, the most new entries per hatch-second.
+            best = max(eggs, key=lambda e: (
+                rate[e] > 0 and any(p not in logged for p in (eco.EGGS.get(e) or {}).get("weights") or {}), rate[e]))
             return best if rate[best] > 0 else None
         fast = min(eggs, key=eco.egg_hatch_seconds)
         logged_pets = set((s["data"].get("journal") or {}).get("pets") or {})

@@ -12,7 +12,7 @@ The lunar weather itself grants Dawnlit / Ambershine, so a crop that sits
 next to a binder through one event can log both. Journal-first keeps every
 tile around a binder planted with species still missing that charged
 variant, holds those crops, and rotates a species out once it is logged.
-Thundercharged comes from the ThunderWolf pet instead (not handled here).
+Thundercharged comes from the ThunderWolf pet instead (thundercharge.py).
 """
 
 from .common import *  # noqa: F401,F403

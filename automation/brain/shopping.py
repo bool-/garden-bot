@@ -59,9 +59,11 @@ class ShoppingMixin:
                 continue
             mine = s["purchases"].get(shop_key) or {}
             bought = (mine.get("purchases") or {}) if mine.get("restockId") == restock else {}
-            for entry in shop.get("inventory") or []:
-                if not entry:
-                    continue
+            # Potions first: each one is a sure Journal entry for a fraction of
+            # an egg's price, so eggs must not spend the balance down before them.
+            stock = sorted((e for e in shop.get("inventory") or [] if e),
+                           key=lambda e: e.get("toolId") not in eco.POTION_MUTATIONS)
+            for entry in stock:
                 key = entry.get("species") or entry.get("eggId") or entry.get("toolId") or entry.get("decorId")
                 left = int(entry.get("initialStock", 0)) - int(bought.get(key, 0))
                 if left <= 0:
