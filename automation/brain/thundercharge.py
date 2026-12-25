@@ -1,7 +1,7 @@
 """Thundercharged Journal variants from the ThunderWolf's ability.
 
-Thundercharger is player-activated: with the pet active, fed and off cooldown
-(300 s), it turns Thunderstruck into Thundercharged on every crop within one
+Thundercharger is player-activated: with the pet active, fed and off cooldown,
+it turns Thunderstruck into Thundercharged on every crop within one
 tile of the player (client ability table, build 2540). The real client only
 offers the button while riding the pet, so the errand is:
 
@@ -20,8 +20,9 @@ from .common import *  # noqa: F401,F403
 from .storage import HUTCH
 
 ABILITY = "Thundercharger"
-COOLDOWN_S = 300
-COOLDOWN_SLACK_S = 180  # cooling longer than this over the plan: try anyway
+# 300 s divided by the pet's strength, so a young wolf needs over 10 minutes.
+# Only the game's own countdown says when it is ready.
+COOLING_GIVE_UP_S = 45 * 60
 STATE_LAG_S = 15
 REJECTED_BACKOFF_S = 6 * 3600
 ERRAND_COMMANDS = {"Thundercharge", "RidePet", "SwapPet", "SwapPetFromStorage"}
@@ -152,14 +153,16 @@ class ThunderchargeMixin:
             return await self._finish_errand(s)  # someone moved it; start over
         cooldown = float((pet.get("abilityCooldowns") or {}).get(ABILITY) or 0) / 1000
         waited = time.time() - self._thunder_since if self._thunder_since else 0.0
-        cooling = cooldown > 0 and waited < COOLDOWN_S + COOLDOWN_SLACK_S
-        if where == "team" and (cooling or time.time() < self._thunder_next_at):
-            return False
-        if time.time() < self._thunder_next_at and not cooling:
-            return False
+        cooling = cooldown > 0
+        if time.time() < self._thunder_next_at:
+            return False  # backing off
+        if where == "team" and cooling:
+            if waited < COOLING_GIVE_UP_S:
+                return False
+            self._thunder_next_at = time.time() + REJECTED_BACKOFF_S
+            self._log("thundercharge: the ThunderWolf isn't cooling down, trying again in 6 h")
+            return await self._finish_errand(s)
         if where != "team":
-            if self._thunder_last_at == 0.0 and time.time() < self._thunder_next_at:
-                return False  # backing off after a rejection
             team = [p for p in s["pets"] if p and p.get("id") not in s["locked"]]
             if not team:
                 return False
@@ -178,7 +181,6 @@ class ThunderchargeMixin:
             return False
         x, y = tile_to_server(tile, self.gs.get_user_slot_index())
         self._thunder_last_at = time.time()
-        self._thunder_next_at = time.time() + COOLDOWN_S + random.uniform(5, 30)
         await self.client.send_command({"type": "RidePet", "petItemId": pet["id"]})
         await asyncio.sleep(random.uniform(0.8, 1.6))
         await self.client.send_command({"type": "Thundercharge", "petItemId": pet["id"],
