@@ -143,6 +143,30 @@ class JournalMixin:
         produce = self._journal(s).get("produce") or {}
         return {sp for sp in self._usable_seeds(s) if sp not in produce}
 
+    # Anthony's order: species with no entry at all first, then variants, the
+    # hardest first in both. Hardest variant first here (potion stock, stamp
+    # odds, then weather that comes by itself).
+    VARIANT_DIFFICULTY = ("Ambercharged", "Rainbow", "Dawncharged", "Gold", "Max Weight", "Thundercharged",
+                          "Ambershine", "Dawnlit", "Thunderstruck", "Frozen", "Wet", "Chilled", "Normal")
+
+    def _variant_rank(self, s, species) -> tuple:
+        """Sort key: the species missing the hardest variants comes first."""
+        logged = self._logged_crop_variants(s, species)
+        missing = [i for i, v in enumerate(self.VARIANT_DIFFICULTY) if v not in logged]
+        return (*missing, len(self.VARIANT_DIFFICULTY))
+
+    def _logs_new_species(self, s, key: str) -> bool:
+        """This seed or egg can still log a crop or pet with no entry at all
+        (a patch seed counts while its rare form was never logged)."""
+        if not (self.journal_first_active and self._journal_active(s)):
+            return False
+        journal = self._journal(s)
+        if key in eco.EGGS:
+            logged = journal.get("pets") or {}
+            return any(p not in logged for p in eco.EGGS[key].get("weights") or {})
+        logged = journal.get("produce") or {}
+        return key in eco.CROPS and (key not in logged or eco.RARE_PATCH.get(key, key) not in logged)
+
     def _variant_hunt_species(self, s, any_focus: bool = False) -> set:
         """Journal-first: logged species whose seeds we hold but that still
         lack a variant the team can produce (Normal, plus Gold/Rainbow when a
@@ -160,10 +184,10 @@ class JournalMixin:
             if missing - CHARGED_VARIANTS:
                 hunt.add(sp)
             elif missing:
-                charged_only.append((sp, len(missing)))
-        # What already grows keeps its tile; then the species missing the most.
+                charged_only.append((sp, self._variant_rank(s, sp)))
+        # What already grows keeps its tile; then the hardest variants.
         growing = {(o or {}).get("species") for o in s["garden"].values()}
-        charged_only.sort(key=lambda c: (c[0] not in growing, not eco.leaving_soon(c[0], s["now"]), -c[1], c[0]))
+        charged_only.sort(key=lambda c: (c[0] not in growing, not eco.leaving_soon(c[0], s["now"]), c[1], c[0]))
         return hunt | {sp for sp, _ in charged_only[:CHARGED_ONLY_TILES]}
 
     def _rare_patches_missing(self, s, any_focus: bool = False) -> List[str]:

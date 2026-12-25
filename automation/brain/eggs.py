@@ -83,6 +83,14 @@ class EggsMixin:
             value += (w / total) * gain
         return value
 
+    def _egg_difficulty(self, s, egg_id: str) -> float:
+        """Expected hatching seconds for this egg's hardest missing variant."""
+        weights = (eco.EGGS.get(egg_id) or {}).get("weights") or {}
+        total = sum(weights.values()) or 1
+        odds = [w / total * p for species, w in weights.items() for v, p in self.PET_VARIANT_ODDS.items()
+                if w > 0 and v not in self._logged_pet(s, species)[0]]
+        return round(eco.egg_hatch_seconds(egg_id) / min(odds)) if odds else 0
+
     def _egg_buy_limit(self, s, egg_id: str, coins: int) -> int:
         """Most of this egg worth buying now, given the balance left to spend."""
         info = eco.EGGS.get(egg_id) or {}
@@ -94,6 +102,11 @@ class EggsMixin:
             held = sum(int(i.get("quantity", 1)) for i in s["items"] if i.get("eggId") == egg_id)
             limit = math.ceil(self.effective_egg_tiles * per_tile) - held
         reserve = max(self.egg_coin_reserve, self._savings_floor(s))
+        if self._logs_new_species(s, egg_id):
+            # A pet never logged is worth as much as the seed we save for: both
+            # go on side by side. Once the seed's price is banked it stays banked.
+            goal = (eco.CROPS.get(self._saving_for(s)) or {}).get("seedPrice", 0)
+            reserve = max(self.egg_coin_reserve, goal if coins >= goal else 0)
         if price and reserve > 0:
             limit = min(limit, int((coins - reserve) // price))
         if (self.egg_max_cost_per_entry > 0 and self.journal_first_active and self._journal_active(s)
@@ -104,9 +117,10 @@ class EggsMixin:
         return max(0, limit)
 
     def _choose_egg(self, s) -> Optional[str]:
-        """Journal-first: every egg tile grows the egg that logs the most per
-        hatch-second, and none at all once no egg can log anything (the tiles
-        go to crops instead of hatching duplicates to sell).
+        """Journal-first: eggs with a never-logged pet first, then the egg with
+        the hardest missing Gold/Rainbow pet, and none at all once no egg can
+        log anything (the tiles go to crops instead of hatching duplicates to
+        sell).
 
         Otherwise most egg tiles hatch the fastest egg (every hatch is a
         Gold/Rainbow roll); a share hatches the biggest eggs owned, whose pets
@@ -120,9 +134,11 @@ class EggsMixin:
             rate = {e: self._egg_journal_value(s, e) / max(1, eco.egg_hatch_seconds(e)) for e in eggs}
             logged = self._journal(s).get("pets") or {}
             # An egg that can still hatch a never-logged pet (the Phoenix) goes
-            # first; between equals, the most new entries per hatch-second.
+            # first, then the one whose rarest missing pet variant takes the
+            # longest; between equals, the most new entries per hatch-second.
             best = max(eggs, key=lambda e: (
-                rate[e] > 0 and any(p not in logged for p in (eco.EGGS.get(e) or {}).get("weights") or {}), rate[e]))
+                rate[e] > 0 and any(p not in logged for p in (eco.EGGS.get(e) or {}).get("weights") or {}),
+                rate[e] > 0 and self._egg_difficulty(s, e), rate[e]))
             return best if rate[best] > 0 else None
         fast = min(eggs, key=eco.egg_hatch_seconds)
         logged_pets = set((s["data"].get("journal") or {}).get("pets") or {})

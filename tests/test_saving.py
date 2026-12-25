@@ -15,6 +15,8 @@ class SavingTest(Base):
     def bought(self, coins, *stock, garden=None, seeds=(), brain=None):
         shop = {"amber": {"restockId": "r", "inventory": list(stock)}}
         s = self.snap({}, coins=int(coins * BILLION), shops=shop, garden=garden, seeds=seeds)
+        # Every pet has an entry: eggs only add variants here.
+        s["data"]["journal"]["pets"] = {p: {"variantsLogged": [{"variant": "Normal"}]} for p in eco.PETS}
         got = (brain or self.brain)._shopping_list(s).get("amber", [])
         return {i.get("species") or i.get("eggId") or i.get("toolId"): n for i, n in got}
 

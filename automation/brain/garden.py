@@ -214,15 +214,21 @@ class GardenMixin:
         if wanted:
             growing = {(o or {}).get("species") for o in s["garden"].values()}
             journal_now = sum(1 for sp in growing if sp in wanted)
-            todo = sorted(sp for sp in wanted if sp not in growing)
+            todo = sorted((sp for sp in wanted if sp not in growing),
+                          key=lambda sp: (-eco.CROPS[sp].get("seedPrice", 0), sp))
             cap = max(self.journal_tiles, 40) if self.journal_first_active else self.journal_tiles
             if todo and journal_now < cap:
                 return ("seed", todo[0])
+        # Journal: a rare form never logged is a missing species, so its patch
+        # goes before any variant.
+        for sp in self._patch_hunt(s):
+            if self._logs_new_species(s, sp) and self._patch_tiles(s, sp) < PATCH_TILES:
+                return ("seed", sp)
         # Journal: one tile of every logged species still missing a variant.
         hunt = self._variant_hunt_species(s)
         if hunt:
             growing = {(o or {}).get("species") for o in s["garden"].values()}
-            todo = sorted(sp for sp in hunt if sp not in growing)
+            todo = sorted((sp for sp in hunt if sp not in growing), key=lambda sp: (self._variant_rank(s, sp), sp))
             if todo:
                 return ("seed", todo[0])
         # Journal: a few more tiles of patch species for their rare form.
