@@ -1,3 +1,4 @@
+from automation import economy as eco
 from tests.test_journal_completion import ALL, BEE, UNCHARGED, WORM, JournalCompletionTest as Base, plant
 
 HOUR = 3_600_000
@@ -56,6 +57,62 @@ class IncomeTest(Base):
         self.assertIn(1, self.brain._binder_rings(s))
         self.assertIn(1, self.harvested(s))
         self.assertNotIn(150, self.harvested(s))
+
+    # ------------------------------------------------- weather on plain crops
+    def plain_snap(self, garden, logged=ALL):
+        for obj in garden.values():
+            for sl in obj["slots"]:
+                sl.setdefault("startTime", sl["endTime"] - 15 * HOUR)
+        return self.snap({"Sunflower": logged, "Corn": ALL}, garden=garden, pets=[BEE])  # no stamping pet
+
+    def test_plain_crop_waits_for_frozen_or_thunderstruck(self):
+        s = self.plain_snap({
+            "3": plant("Sunflower"), "4": plant("Sunflower", "Chilled"), "5": plant("Sunflower", "Dawnlit"),
+            "6": plant("Sunflower", "Frozen"), "7": plant("Sunflower", "Thunderstruck"),
+            "8": plant("Sunflower", "Thundercharged")})
+        self.assertEqual(self.harvested(s), [6, 7, 8])
+
+    def test_plain_wait_ends_twelve_hours_after_ripening(self):
+        s = self.plain_snap({"3": plant("Sunflower")})
+        s["now"] = 12 * HOUR - 1
+        self.assertEqual(self.harvested(s), [])
+        s["now"] = 12 * HOUR
+        self.assertEqual(self.harvested(s), [3])
+
+    def test_plain_wait_skips_cheap_fast_and_journal_crops(self):
+        fast = plant("Sunflower")
+        fast["slots"][0].update(startTime=1, endTime=HOUR)
+        s = self.plain_snap({"3": plant("Corn"), "4": fast})
+        s["now"] = HOUR
+        self.assertEqual(self.harvested(s), [3, 4])
+        s = self.plain_snap({"3": plant("Sunflower", "Wet")}, logged=[v for v in UNCHARGED if v != "Wet"])
+        self.assertEqual(self.harvested(s), [3])
+
+    def test_plain_wait_starts_at_four_hours_of_regrowing(self):
+        for hours, sold in ((3.9, [3]), (4, [])):
+            crop = plant("Sunflower")
+            crop["slots"][0].update(startTime=1, endTime=1 + hours * HOUR)
+            s = self.plain_snap({"3": crop})
+            s["now"] = 5 * HOUR
+            self.assertEqual(self.harvested(s), sold, hours)
+
+    def test_nothing_is_held_for_a_stamp_but_the_journal_tile(self):
+        s = self.snap({"Sunflower": [v for v in ALL if v != "Rainbow"], "Corn": ALL}, seeds=["Sunflower"],
+                      garden={str(t): plant("Sunflower", "Frozen") for t in range(100, 140)}, pets=[WORM, BEE])
+        self.assertEqual(len(self.harvested(s)), 39)
+
+    def test_last_plant_without_a_seed_waits_for_the_journal(self):
+        self.assertFalse(eco.is_multi_harvest("Dawnbreaker"))
+        crop = lambda: {"3": plant("Dawnbreaker", "Frozen", "Ambershine"), "4": plant("Dawnbreaker", "Frozen", "Dawnlit")}
+        lacks_rainbow = [v for v in ALL if v != "Rainbow"]
+        s = self.snap({"Dawnbreaker": lacks_rainbow}, garden=crop(), pets=[WORM, BEE])
+        self.assertEqual(self.harvested(s), [4])  # the better one stays for a Rainbow stamp
+        s = self.snap({"Dawnbreaker": ALL}, garden=crop(), pets=[WORM, BEE])
+        self.assertEqual(self.harvested(s), [3, 4])
+
+    def test_zero_hours_turns_the_plain_wait_off(self):
+        self.brain = self.make(plain_weather_wait_hours=0)
+        self.assertEqual(self.harvested(self.plain_snap({"3": plant("Sunflower")})), [3])
 
     # --------------------------------------------------------- Rainbow team
     def swaps(self, brain, team, bag, locked=()):
