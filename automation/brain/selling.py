@@ -11,7 +11,7 @@ class SellingMixin:
         if not produce:
             return False
         value = sum(eco.crop_value(i.get("species"), i.get("size", 50), i.get("mutations")) for i in produce)
-        free = INVENTORY_CAPACITY - len(s["items"])
+        free = INVENTORY_CAPACITY - self._bag_used(s)
         if not (force or len(produce) >= self.sell_at_produce or free <= 5 or value >= self.sell_at_value):
             return False
         stand = eco.STALLS["sellCrops"]["stand"]

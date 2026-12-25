@@ -6,6 +6,7 @@ table is copied from the game client (build 2540).
 """
 
 from .common import *  # noqa: F401,F403
+from .storage import SHACK
 
 CLAIM_CONFIRM_S = 30  # the server state shows a claim well within this
 CLAIM_BACKOFF_S = 6 * 3600  # after a rejection or an unconfirmed claim
@@ -150,7 +151,10 @@ class MilestonesMixin:
             key = i.get("toolId") or i.get("eggId") or i.get("decorId")
             if key:
                 held[key] += int(i.get("quantity", 1))
-        room = INVENTORY_CAPACITY - len(s["items"]) > CLAIM_FREE_SLOTS
+        for i in (self._storage(s, SHACK) or {}).get("items") or []:
+            if i.get("toolId") and i["toolId"] not in held:
+                held[i["toolId"]] = int(i.get("quantity", 1))  # the reward joins the shack's stack
+        room = INVENTORY_CAPACITY - self._bag_used(s) > CLAIM_FREE_SLOTS
         found = []
         for section in ("produce", "pets"):
             for sp, entry in (journal.get(section) or {}).items():

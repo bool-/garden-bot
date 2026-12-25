@@ -37,7 +37,7 @@ class PetsMixin:
                     options.append((v, "inv", it, eco.has_growth_mutation(it.get("mutations"))))
             # 2) ripe diet crops in the garden (cheap ones only; never stamped ones)
             #    A harvest needs a free bag slot, or the server rejects it.
-            bag_full = len(s["items"]) >= INVENTORY_CAPACITY
+            bag_full = self._bag_used(s) >= INVENTORY_CAPACITY
             for tile_id, obj in ({} if bag_full else s["garden"]).items():
                 if (obj or {}).get("objectType") != "plant":
                     continue
@@ -234,7 +234,7 @@ class PetsMixin:
 
     async def sell_pets_step(self, s) -> bool:
         sell = self._pets_to_sell(s)
-        free = INVENTORY_CAPACITY - len(s["items"])
+        free = INVENTORY_CAPACITY - self._bag_used(s)
         # Sell in batches, but never let pets eat the slots kept for harvests.
         if not sell or (len(sell) < self.sell_pets_at and free > BAG_SLOTS_RESERVED):
             return False
