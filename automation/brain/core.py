@@ -117,6 +117,9 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         # species never logged. 0 turns a limit off.
         "egg_coin_reserve": ("egg_coin_reserve", int),
         "egg_stock_days": ("egg_stock_days", float),
+        # Save up for this seed (e.g. MoonCelestial): eggs and other very
+        # expensive seeds leave its price alone until we hold or grow it.
+        "save_for_seed": ("save_for_seed", str),
         "egg_max_cost_per_entry": ("egg_max_cost_per_entry", int),
     }
     DEFAULTS = {
@@ -130,6 +133,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "upgrades_per_tick": 3, "journal": True, "journal_tiles": 6, "focus": "journal_then_profit", "buy_event_shops": True,
         "use_seed_silo": False, "use_tool_shack": False, "hutch_best_per_species": False,
         "journal_potions": False, "potion_coin_reserve": 20_000_000_000,
+        "save_for_seed": "",
         "egg_coin_reserve": 20_000_000_000, "egg_stock_days": 2.0, "egg_max_cost_per_entry": 2_000_000_000,
     }
 

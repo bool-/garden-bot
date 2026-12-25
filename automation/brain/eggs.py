@@ -93,8 +93,9 @@ class EggsMixin:
             per_tile = self.egg_stock_days * 86400 / max(1, eco.egg_hatch_seconds(egg_id))
             held = sum(int(i.get("quantity", 1)) for i in s["items"] if i.get("eggId") == egg_id)
             limit = math.ceil(self.effective_egg_tiles * per_tile) - held
-        if price and self.egg_coin_reserve > 0:
-            limit = min(limit, int((coins - self.egg_coin_reserve) // price))
+        reserve = max(self.egg_coin_reserve, self._savings_floor(s))
+        if price and reserve > 0:
+            limit = min(limit, int((coins - reserve) // price))
         if (self.egg_max_cost_per_entry > 0 and self.journal_first_active and self._journal_active(s)
                 and price > self.egg_max_cost_per_entry * self._egg_journal_value(s, egg_id)):
             logged = self._journal(s).get("pets") or {}

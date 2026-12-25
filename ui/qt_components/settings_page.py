@@ -76,6 +76,8 @@ GROUPS = [
         ("num", "egg_tiles", "Egg tiles", "Tiles kept growing eggs", 1, 0, 60, _plain, 1),
         ("num", "egg_coin_reserve", "Eggs never spend below",
          "Coins egg buying can't touch. Seeds still can", 1_000_000_000, 0, 1_000_000_000_000, _coins, 1),
+        ("choice", "save_for_seed", "Save up for", "Eggs and other big seeds leave its price alone until the bot has one", [
+            ("", "Nothing"), ("MoonCelestial", "Moonbinder")]),
         ("num", "egg_stock_days", "Stock eggs for",
          "Days of hatching to keep of each egg. 0 = no limit", 1, 0, 30, _days, 1),
         ("num", "egg_max_cost_per_entry", "Most to pay per Journal entry",
