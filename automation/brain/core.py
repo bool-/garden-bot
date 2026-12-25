@@ -42,6 +42,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._camera_accepted = False
         self._data_build = str(eco.GAME.get("build"))
         self._unbuyable = self._load_unbuyable()
+        self._slot_blocked = set()
         self._potion_pending = {}  # (species, mutation) -> time a potion was used
         self._thunder_errand = self._load_errand()  # wolf swap a restart cut short
         self._hatch_errand = self._load_errand("hatch_errand")  # hatch-boost swaps to undo

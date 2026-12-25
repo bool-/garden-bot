@@ -68,7 +68,9 @@ class JournalGapsTest(unittest.TestCase):
         with mock.patch.object(eco, "STALLS", {**eco.STALLS, "weather": {}}):
             for free, bought in ((6, ["ScrubFir"]), (1, []), (8, ["Corn", "ScrubFir"])):
                 junk = [{"itemType": "Pet", "id": str(i)} for i in range(100 - 1 - free)]
-                s = self.snap({}, items=junk, shops=shop, coins=10 ** 10)
+                # All logged: a species with no entry may use the last slots.
+                logged = {sp: ["Normal"] for sp in ("Corn", "ScrubFir", eco.RARE_PATCH.get("ScrubFir", "ScrubFir"))}
+                s = self.snap(logged, items=junk, shops=shop, coins=10 ** 10)
                 got = [i["species"] for i, _ in self.brain._shopping_list(s).get("snow", [])]
                 self.assertEqual(got, bought, free)
 

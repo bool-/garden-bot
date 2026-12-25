@@ -63,6 +63,7 @@ class ShoppingMixin:
         wanted: Dict[str, List[Tuple[dict, int]]] = {}
         coins = s["coins"]
         skip_seeds = self._never_buy_seeds(s)  # siloed / Journal-complete species
+        self._slot_blocked = set()  # shops holding a missing species we have no bag slot for
         goal, floor = self._saving_for(s), self._savings_floor(s)
         goal_price = (eco.CROPS.get(goal) or {}).get("seedPrice", 0)
         in_stock = goal and any((e or {}).get("species") == goal and int(e.get("initialStock", 0)) > 0
@@ -86,10 +87,12 @@ class ShoppingMixin:
                 continue
             mine = s["purchases"].get(shop_key) or {}
             bought = (mine.get("purchases") or {}) if mine.get("restockId") == restock else {}
-            # Potions first: each one is a sure Journal entry for a fraction of
-            # an egg's price, so eggs must not spend the balance down before them.
-            stock = sorted((e for e in shop.get("inventory") or [] if e),
-                           key=lambda e: e.get("toolId") not in eco.POTION_MUTATIONS)
+            # What can log a missing species first. Then potions: each one is a
+            # sure Journal entry for a fraction of an egg's price, so eggs must
+            # not spend the balance down before them.
+            stock = sorted((e for e in shop.get("inventory") or [] if e), key=lambda e: (
+                not self._logs_new_species(s, e.get("species") or e.get("eggId") or ""),
+                e.get("toolId") not in eco.POTION_MUTATIONS))
             for entry in stock:
                 key = entry.get("species") or entry.get("eggId") or entry.get("toolId") or entry.get("decorId")
                 left = int(entry.get("initialStock", 0)) - int(bought.get(key, 0))
@@ -122,7 +125,12 @@ class ShoppingMixin:
                     # Seeds about to leave the shop may use the reserved slots.
                     last_chance = kind == "Seed" and eco.leaving_soon(key, s["now"]) \
                         and free_slots + BAG_SLOTS_RESERVED > 1
-                    if free_slots <= 0 and not last_chance:
+                    # A missing species may take any slot there is.
+                    if self._logs_new_species(s, key):
+                        if free_slots + BAG_SLOTS_RESERVED <= 0:
+                            self._slot_blocked.add(shop_key)
+                            continue
+                    elif free_slots <= 0 and not last_chance:
                         continue
                     free_slots -= 1
                 if (kind == "Seed" and eco.CROPS.get(key, {}).get("webUnavailable")) or (
@@ -199,9 +207,12 @@ class ShoppingMixin:
             return False
         self._learn_rejections()
         wanted = self._shopping_list(s)
+        if self._slot_blocked and await self.sell_if_needed(s, force=True):
+            self._log("shop: sold crops to make room for something the Journal is missing")
+            return True
         if not wanted:
             return False
-        for k in wanted:  # one trip per restock per stall, even if the server lags
+        for k in wanted.keys() - self._slot_blocked:  # one trip per restock per stall, even if the server lags
             self._bought_restocks.add((k, (s["shops"].get(k) or {}).get("restockId")))
 
         stall_seed = eco.STALLS["seed"]["stand"]
