@@ -15,10 +15,11 @@ from .shopping import ShoppingMixin
 from .storage import StorageMixin
 from .binders import BindersMixin
 from .thundercharge import ThunderchargeMixin
+from .toolbox import ToolboxMixin
 
 
 class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin,
-            ThunderchargeMixin, HatchTeamMixin, MilestonesMixin):
+            ThunderchargeMixin, HatchTeamMixin, MilestonesMixin, ToolboxMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -50,6 +51,9 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._claim_off_until = 0.0
         self._thunder_last_at = 0.0
         self._thunder_next_at = 0.0
+        self._thunder_since = 0.0  # when the wolf joined the team to cool down; 0 = it didn't
+        self._cleansed_at = {}  # (tile, slot id) -> time a cleanser was used
+        self._capsules_opened_at = {}
         self._building_tried_at = {}  # storage building -> time we tried to buy it
         self._building_bad_tiles = set()
         self._building_last_place = {}  # storage building -> (tile, time) of the last try
@@ -462,12 +466,13 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "upgrade_step": "upgrading tiles", "reroll_step": "rerolling rare patches", "harvest_cheap_step": "harvesting cheap crops",
                  "journal_step": "logging journal", "camera_step": "getting the Camera",
                  "hutch_step": "filling the hutch", "silo_step": "storing seeds", "shack_step": "storing tools",
-                 "potion_step": "using journal potions", "milestone_step": "claiming journal rewards", "thundercharge_step": "thundercharging crops"}
+                 "potion_step": "using journal potions", "milestone_step": "claiming journal rewards", "thundercharge_step": "thundercharging crops",
+                 "cleanse_step": "cleansing crops", "capsule_step": "opening capsules"}
         if await self._handle_requests(s):
             return True
         steps = [self.finish_hatch_errand, self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.milestone_step,
                  self.thundercharge_step,
-                 self.potion_step,
+                 self.potion_step, self.cleanse_step, self.capsule_step,
                  self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step, self.shack_step,
                  self.sell_pets_step, self.hatch_step,
                  self.harvest_valuable_step, self.plant_step, self.upgrade_step,
