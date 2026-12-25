@@ -121,7 +121,7 @@ class GardenMixin:
         targets = self._harvest_targets(s, cheap)
         if not targets:
             return False
-        free = INVENTORY_CAPACITY - len(s["items"])
+        free = INVENTORY_CAPACITY - self._bag_used(s)
         if free <= 0:
             return await self.sell_if_needed(s, force=True)
         slot_index = self.gs.get_user_slot_index()
@@ -222,6 +222,10 @@ class GardenMixin:
             if not choice:
                 break
             kind, species = choice
+            if kind == "seed" and species not in self._seed_counts(s, bag_only=True):
+                if planted:
+                    break  # fetch it on the next pass
+                return await self._fetch_seed(s, species)
             if not await walk_to_tile(self.client, self.gs, tile):
                 break
             await self._select(s, species)
@@ -353,7 +357,7 @@ class GardenMixin:
         if not tiles:
             return False
         removed = []
-        free = INVENTORY_CAPACITY - len(s["items"])
+        free = INVENTORY_CAPACITY - self._bag_used(s)
         for tile in tiles:
             obj = s["garden"].get(str(tile)) or {}
             slots = obj.get("slots") or []

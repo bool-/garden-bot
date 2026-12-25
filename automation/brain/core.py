@@ -50,9 +50,11 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._claim_off_until = 0.0
         self._thunder_last_at = 0.0
         self._thunder_next_at = 0.0
-        self._silo_tried_at = 0.0
-        self._silo_bad_tiles = set()
-        self._silo_last_place = None  # (shop, item key) the server rejected
+        self._building_tried_at = {}  # storage building -> time we tried to buy it
+        self._building_bad_tiles = set()
+        self._building_last_place = {}  # storage building -> (tile, time) of the last try
+        self._moved_at = {}  # (destination, item key) -> time a stack was sent there
+        self._silo_off_until = 0.0  # a stack would not come out: plant from the bag only
         self._bag_full_logged_at = 0.0
         self._stamped_since = {}  # (tile, slotIndex, endTime) -> when we first saw it ripe and stamped
         self._topping_up = set()  # pet ids being fed back to a full bar
@@ -98,6 +100,9 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "focus": ("focus", str),
         "buy_event_shops": ("buy_event_shops", bool),
         "use_seed_silo": ("use_seed_silo", bool),
+        # Buy a Tool Shack once (magic dust), keep the tools the bot never
+        # uses in it, and put a Feeding Trough from the bag on the boardwalk.
+        "use_tool_shack": ("use_tool_shack", bool),
         "hutch_best_per_species": ("hutch_best_per_species", bool),
         "journal_potions": ("journal_potions", bool),
         "potion_coin_reserve": ("potion_coin_reserve", int),
@@ -118,7 +123,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "big_egg_share": 0.25, "cheap_crop_value": 10_000, "never_hatch": [], "sell_original_pets": False,
         "spare_granters_to_keep": 2, "sell_pets_when_count": 4, "upgrade_when_better_by": 10,
         "upgrades_per_tick": 3, "journal": True, "journal_tiles": 6, "focus": "journal_then_profit", "buy_event_shops": True,
-        "use_seed_silo": False, "hutch_best_per_species": False,
+        "use_seed_silo": False, "use_tool_shack": False, "hutch_best_per_species": False,
         "journal_potions": False, "potion_coin_reserve": 20_000_000_000,
         "egg_coin_reserve": 20_000_000_000, "egg_stock_days": 2.0, "egg_max_cost_per_entry": 2_000_000_000,
     }
@@ -237,13 +242,24 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
             "now": _now_ms(full),
         }
 
+    def _seed_counts(self, s, bag_only: bool = False) -> Dict[str, int]:
+        """Seeds in the bag, plus the ones in the Seed Silo (planting one of
+        those takes it out first, see _fetch_seed)."""
+        out: Dict[str, int] = {}
+        for i in s["items"] + ([] if bag_only else self._silo_seeds(s)):
+            if i.get("itemType") == "Seed" and i.get("species"):
+                out[i["species"]] = out.get(i["species"], 0) + int(i.get("quantity", 1))
+        return out
+
     @staticmethod
-    def _seed_counts(s) -> Dict[str, int]:
-        return {
-            i["species"]: int(i.get("quantity", 1))
-            for i in s["items"]
-            if i.get("itemType") == "Seed" and i.get("species")
-        }
+    def _bag_used(s) -> int:
+        """Bag slots in use. Items pinned to the tool ring don't take one."""
+        ring = {(p.get("itemType"), p.get("id"))
+                for p in (s["data"].get("inventory") or {}).get("toolRing") or [] if p}
+        if not ring:
+            return len(s["items"])
+        return sum(1 for i in s["items"] if (i.get("itemType"), i.get("id") or i.get("species") or i.get("toolId")
+                                             or i.get("eggId") or i.get("decorId")) not in ring)
 
     def _usable_seeds(self, s) -> Dict[str, int]:
         return {
@@ -357,7 +373,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
             "journal_total_pets": len(eco.PETS),
             "empty_tiles": len(self._empty_tiles(s)),
             "food_plan": pets,
-            "inventory": f"{len(s['items'])}/{INVENTORY_CAPACITY}",
+            "inventory": f"{self._bag_used(s)}/{INVENTORY_CAPACITY}",
         }
 
     # --------------------------------------------------------------- actions
@@ -444,18 +460,18 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "harvest_valuable_step": "harvesting", "plant_step": "planting",
                  "upgrade_step": "upgrading tiles", "harvest_cheap_step": "harvesting cheap crops",
                  "journal_step": "logging journal", "camera_step": "getting the Camera",
-                 "hutch_step": "filling the hutch", "silo_step": "storing seeds",
+                 "hutch_step": "filling the hutch", "silo_step": "storing seeds", "shack_step": "storing tools",
                  "potion_step": "using journal potions", "milestone_step": "claiming journal rewards", "thundercharge_step": "thundercharging crops"}
         if await self._handle_requests(s):
             return True
         steps = [self.finish_hatch_errand, self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.milestone_step,
                  self.thundercharge_step,
                  self.potion_step,
-                 self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step,
+                 self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step, self.shack_step,
                  self.sell_pets_step, self.hatch_step,
                  self.harvest_valuable_step, self.plant_step, self.upgrade_step,
                  self.harvest_cheap_step]
-        if len(s["items"]) >= INVENTORY_CAPACITY:
+        if self._bag_used(s) >= INVENTORY_CAPACITY:
             # Full bag: every harvest (pet food included) is rejected until
             # something is sold, so make room first. Log new Journal entries
             # before that (LogItem needs no room) so nothing is sold unlogged.
@@ -467,7 +483,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                 self.counters[self.action] += 1
                 return True
         self.action = "idle"
-        if len(s["items"]) >= INVENTORY_CAPACITY:
+        if self._bag_used(s) >= INVENTORY_CAPACITY:
             self._log_bag_full(s)
         return False
 

@@ -34,7 +34,7 @@ class EggsMixin:
             return False
         # Every hatch adds a pet to the bag. Keep BAG_SLOTS_RESERVED free so
         # harvests (pet food too) always have room; selling frees it first.
-        room = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
+        room = INVENTORY_CAPACITY - self._bag_used(s) - BAG_SLOTS_RESERVED
         if room <= 0:
             return False
         team = self._hatch_team(s, ready)

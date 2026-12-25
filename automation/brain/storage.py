@@ -1,9 +1,13 @@
-"""Storage buildings: the Seed Silo and the Pet Hutch.
+"""Storage buildings: the Seed Silo, the Tool Shack and the Pet Hutch.
 
 Seed Silo (bought once with magic dust, placed on the boardwalk) holds seed
-stacks the bot will never plant again: species already in the Journal, not
-hunted for a variant, not pet food, and not one of the two best seeds. The
-shop stops buying those species, so the bag stays clear for harvests.
+stacks the planner has no tile for: first the ones it will never plant again
+(species done in the Journal, not pet food, not one of the two best seeds; the
+shop stops buying those), then ones waiting their turn in the Journal hunt.
+The planner still counts siloed seeds and takes a stack out to plant it.
+
+Tool Shack (same price) holds the tools the bot never uses. New items join a
+stack kept in storage without taking a bag slot.
 
 Pet Hutch keeps the best pet of every species that isn't on the team. A
 better one swaps the hutched one out (MoveItem with evictionItemId), and the
@@ -23,6 +27,9 @@ from .common import *  # noqa: F401,F403
 from .journal import CHARGED_VARIANTS
 
 SILO = "SeedSilo"
+SHACK = "ToolShack"
+TROUGH = "FeedingTrough"
+LABELS = {SILO: "Seed Silo", SHACK: "Tool Shack", TROUGH: "Feeding Trough"}
 CHARGED_SEEDS = 20  # enough stock of a species grown only for charged variants
 PATCH_SEEDS = 200  # ... or for a rare patch form (cheap seeds)
 # Seeds that leave the shop soon can still be planted afterwards, so what
@@ -30,7 +37,10 @@ PATCH_SEEDS = 200  # ... or for a rare patch form (cheap seeds)
 SEASON_SEEDS = 100
 SEASON_PATCH_SEEDS = 600  # 3-5 crops each, against a rare crop every ~250
 HUTCH = "PetHutch"
-SILO_DUST_PRICE = 10_000
+BUILDING_DUST_PRICE = 10_000
+FETCH_CONFIRM_S = 15  # a stack taken out shows up in the bag well before this
+MOVE_RETRY_S = 300
+SILO_BACKOFF_S = 6 * 3600
 BOARDWALK_TILES = 76  # 23 x 12 border plus the middle column
 
 
@@ -88,15 +98,12 @@ class StorageMixin:
         return {sp: eco.planting_score(sp) for sp in self._unused_seed_species(s, seeds)}
 
     def _never_buy_seeds(self, s) -> set:
-        """Seed species the shop should skip: ones in the silo and ones the
-        Journal is done with (judged on the Journal, not on held stacks, so a
-        stack that ran out or went to the silo isn't bought back)."""
+        """Seed species the shop should skip: ones the Journal is done with
+        (judged on the Journal, not on held stacks, so a stack that ran out or
+        went to the silo isn't bought back) and ones with enough in stock."""
         if not self.use_seed_silo:
             return set()
-        silo = self._storage(s, SILO)
-        stored = {i.get("species") for i in (silo or {}).get("items") or [] if i.get("itemType") == "Seed"}
-        return stored | self._unused_seed_species(s, set(eco.CROPS) | set(self._usable_seeds(s))) \
-            | self._enough_seeds(s)
+        return self._unused_seed_species(s, set(eco.CROPS) | set(self._usable_seeds(s))) | self._enough_seeds(s)
 
     def _enough_seeds(self, s) -> set:
         """Species grown only for charged variants or a rare patch form need a
@@ -123,63 +130,124 @@ class StorageMixin:
         return out
 
     # ------------------------------------------------------------- seed silo
+    def _silo_seeds(self, s) -> List[dict]:
+        if time.time() < self._silo_off_until:
+            return []
+        return [i for i in (self._storage(s, SILO) or {}).get("items") or [] if i.get("itemType") == "Seed"]
+
+    def _idle_seeds(self, s) -> set:
+        """Held seeds the planner has no tile for right now. Journal hunts
+        rotate through a few species at a time; the rest can wait in the silo."""
+        seeds = self._usable_seeds(s)
+        busy = set(self._food_plan(s).values()) | self._journal_wanted_species(s) \
+            | self._variant_hunt_species(s) | set(self._patch_hunt(s)) \
+            | set(sorted(seeds, key=eco.planting_score, reverse=True)[:2])
+        for target in set(self._binder_rings(s).values()):
+            busy |= set(self._ring_needs(s, target))
+        return set(seeds) - busy
+
     async def silo_step(self, s) -> bool:
-        if not self.use_seed_silo:
+        if not self.use_seed_silo or time.time() < self._silo_off_until:
             return False
         silo = self._storage(s, SILO)
         if silo is None:
-            if self._decor_in_bag(s, SILO):
-                return await self._place_silo(s)
-            return await self._buy_silo(s)
-        stored = [i for i in silo.get("items") or [] if i.get("itemType") == "Seed"]
-        back = self._silo_wanted_back(s, stored)
-        if back:
-            await go_home(self.client, self.gs)
-            await asyncio.sleep(random.uniform(0.6, 1.4))
-            for sp in back:
-                await self.client.send_command({"type": "MoveItem", "from": SILO, "to": "inventory", "itemId": sp})
-                await asyncio.sleep(random.uniform(0.4, 1.0))
-            self._log(f"silo: took back {', '.join(back)} (Journal still wants them)")
-            return True
+            return await self._get_building(s, SILO)
+        in_silo = {i.get("species") for i in self._silo_seeds(s)}
+        in_bag = set(self._seed_counts(s, bag_only=True))
         dead = self._dead_seeds(s)
-        if not dead:
-            return False
-        # Species the silo already stores merge into their stack (no room
-        # needed); new species only while there is room.
-        in_silo = {i.get("species") for i in stored}
-        merge = sorted(sp for sp in dead if sp in in_silo)
-        room = int(silo.get("capacitySlots") or 0) - len(stored)
-        moves = merge + sorted((sp for sp in dead if sp not in in_silo), key=lambda sp: dead[sp])[:max(0, room)]
+        idle = self._idle_seeds(s)
+        # Seeds with no use left go first, then the ones just waiting a turn.
+        order = sorted((dead.keys() | idle) & in_bag, key=lambda sp: (sp not in dead, eco.planting_score(sp), sp))
+        moves = self._stackable(silo, SILO, order, in_silo)
         if not moves:
             return False
-        await go_home(self.client, self.gs)
-        await asyncio.sleep(random.uniform(0.6, 1.4))  # open the silo
-        for sp in moves:
-            await self.client.send_command({"type": "MoveItem", "from": "inventory", "to": SILO, "itemId": sp})
-            await asyncio.sleep(random.uniform(0.4, 1.0))
+        await self._store(moves, SILO)
         self._log(f"silo: stored {len(moves)} seed stack(s): {', '.join(moves)}")
         return True
 
-    def _silo_wanted_back(self, s, stored) -> List[str]:
-        """Stored seed species the Journal hunt wants again, as bag room allows."""
-        if not (self.journal_first_active and self._journal_active(s)):
-            return []
-        free = INVENTORY_CAPACITY - len(s["items"]) - BAG_SLOTS_RESERVED
-        goal = self._variant_goal(s)
-        patches = set(self._rare_patches_missing(s))
-        want = [i.get("species") for i in stored
-                if i.get("species") in patches or goal - self._logged_crop_variants(s, i.get("species"))]
-        return want[: max(0, free)]
-
-    async def _buy_silo(self, s) -> bool:
-        if time.time() - self._silo_tried_at < 600:
+    async def _fetch_seed(self, s, species: str) -> bool:
+        """Take a seed stack out of the silo so it can be planted."""
+        waited = time.time() - self._moved_at.get(("inventory", species), 0.0)
+        if waited < FETCH_CONFIRM_S:
+            return False  # sent, not in the bag yet
+        if waited < MOVE_RETRY_S:
+            self._silo_off_until = time.time() + SILO_BACKOFF_S
+            self._log(f"silo: {species} seeds did not come out, planting from the bag for 6 hours")
             return False
-        if int(s["data"].get("magicDustCount") or 0) < SILO_DUST_PRICE:
+        if self._bag_used(s) >= INVENTORY_CAPACITY:
+            return False
+        await go_home(self.client, self.gs)
+        await asyncio.sleep(random.uniform(0.6, 1.4))
+        await self.client.send_command({"type": "MoveItem", "from": SILO, "to": "inventory", "itemId": species})
+        self._moved_at[("inventory", species)] = time.time()
+        self._moved_at.pop((SILO, species), None)
+        self._log(f"silo: took out {species} seeds to plant")
+        await asyncio.sleep(random.uniform(0.6, 1.2))
+        return True
+
+    # ------------------------------------------------------------- tool shack
+    def _idle_tools(self, s) -> List[str]:
+        """Tool stacks in the bag that the bot never uses. The Shovel, the
+        Camera and mutation potions are only looked for in the bag."""
+        used = {"Shovel", "Camera"} | set(eco.POTION_MUTATIONS)
+        return sorted(i["toolId"] for i in s["items"]
+                      if i.get("itemType") == "Tool" and i.get("toolId") and not i.get("id")
+                      and i["toolId"] not in used and i["toolId"] not in s["locked"])
+
+    async def shack_step(self, s) -> bool:
+        if not self.use_tool_shack:
+            return False
+        if self._decor_in_bag(s, TROUGH) and self._storage(s, TROUGH) is None \
+                and await self._place_building(s, TROUGH):
+            return True
+        shack = self._storage(s, SHACK)
+        if shack is None:
+            return await self._get_building(s, SHACK)
+        stored = {i.get("toolId") for i in shack.get("items") or []}
+        moves = self._stackable(shack, SHACK, self._idle_tools(s), stored)
+        if not moves:
+            return False
+        await self._store(moves, SHACK)
+        self._log(f"shack: stored {len(moves)} tool stack(s): {', '.join(moves)}")
+        return True
+
+    # ------------------------------------------------------------- shared
+    def _stored_stacks(self, s) -> set:
+        """Seed and tool stacks in the silo and the shack."""
+        return {i.get("species") for i in self._silo_seeds(s)} | {
+            i.get("toolId") for i in (self._storage(s, SHACK) or {}).get("items") or []}
+
+    def _stackable(self, building: dict, name: str, keys: List[str], stored: set) -> List[str]:
+        """Of keys, the stacks to send now: ones already stored merge (no room
+        needed), new ones only while there is room. A stack sent a moment ago
+        that is still in the bag waits before it is tried again."""
+        keys = [k for k in keys if time.time() - self._moved_at.get((name, k), 0.0) >= MOVE_RETRY_S]
+        room = max(0, int(building.get("capacitySlots") or 0) - len(building.get("items") or []))
+        return [k for k in keys if k in stored] + [k for k in keys if k not in stored][:room]
+
+    async def _store(self, keys: List[str], name: str):
+        await go_home(self.client, self.gs)
+        await asyncio.sleep(random.uniform(0.6, 1.4))  # open the building
+        for key in keys:
+            await self.client.send_command({"type": "MoveItem", "from": "inventory", "to": name, "itemId": key})
+            self._moved_at[(name, key)] = time.time()
+            self._moved_at.pop(("inventory", key), None)
+            await asyncio.sleep(random.uniform(0.4, 1.0))
+
+    async def _get_building(self, s, name: str) -> bool:
+        if self._decor_in_bag(s, name):
+            return await self._place_building(s, name)
+        return await self._buy_building(s, name)
+
+    async def _buy_building(self, s, name: str) -> bool:
+        if time.time() - self._building_tried_at.get(name, 0.0) < 600:
+            return False
+        if int(s["data"].get("magicDustCount") or 0) < BUILDING_DUST_PRICE:
             return False
         tool = s["shops"].get("tool") or {}
-        if not any((e or {}).get("decorId") == SILO for e in tool.get("inventory") or []):
+        if not any((e or {}).get("decorId") == name for e in tool.get("inventory") or []):
             return False
-        self._silo_tried_at = time.time()
+        self._building_tried_at[name] = time.time()
         stand = eco.STALLS["tool"]["stand"]
         seed_stand = eco.STALLS["seed"]["stand"]
         await teleport(self.client, self.gs, random.randint(*seed_stand["x"]), random.randint(*seed_stand["y"]))
@@ -187,32 +255,32 @@ class StorageMixin:
         await self._send({"scopePath": SCOPE, "type": "SetPlayerInteraction", "interaction": "tool"})
         await asyncio.sleep(random.uniform(1.2, 2.5))
         await self.client.send_command({"type": "PurchaseShopItem", "shop": "tool", "viewMode": "grid",
-                                        "item": {"itemType": "Decor", "decorId": SILO}})
+                                        "item": {"itemType": "Decor", "decorId": name}})
         await asyncio.sleep(random.uniform(0.8, 1.6))
         await self._send({"scopePath": SCOPE, "type": "SetPlayerInteraction", "interaction": None})
-        self._log(f"silo: bought a Seed Silo for {SILO_DUST_PRICE:,} magic dust")
+        self._log(f"storage: buying a {LABELS[name]} for {BUILDING_DUST_PRICE:,} magic dust")
         await go_home(self.client, self.gs)
         return True
 
-    async def _place_silo(self, s) -> bool:
+    async def _place_building(self, s, name: str) -> bool:
         used = {int(t) for t, o in ((s["data"].get("garden") or {}).get("boardwalkTileObjects") or {}).items() if o}
-        free = [i for i in range(BOARDWALK_TILES) if i not in used and i not in self._silo_bad_tiles]
+        last = self._building_last_place.get(name)
+        if last:
+            # Last attempt didn't stick (still in the bag): skip that tile.
+            if time.time() - last[1] < 20:
+                return False
+            self._building_bad_tiles.add(last[0])
+        free = [i for i in range(BOARDWALK_TILES) if i not in used and i not in self._building_bad_tiles]
         if not free:
             return False
-        if self._silo_last_place is not None:
-            # Last attempt didn't stick (silo still in the bag): skip that tile.
-            if time.time() - self._silo_last_place[1] < 20:
-                return False
-            self._silo_bad_tiles.add(self._silo_last_place[0])
-            free = [i for i in free if i != self._silo_last_place[0]] or free
         tile = free[0]
         await go_home(self.client, self.gs)
-        item = next(i for i in s["items"] if i.get("itemType") == "Decor" and i.get("decorId") == SILO)
-        await self._select(s, item.get("id") or SILO)
+        item = next(i for i in s["items"] if i.get("itemType") == "Decor" and i.get("decorId") == name)
+        await self._select(s, item.get("id") or name)
         await self.client.send_command({"type": "PlaceDecor", "tileType": "Boardwalk",
-                                        "localTileIndex": tile, "decorId": SILO, "rotation": 0})
-        self._silo_last_place = (tile, time.time())
-        self._log(f"silo: placing the Seed Silo on boardwalk tile {tile}")
+                                        "localTileIndex": tile, "decorId": name, "rotation": 0})
+        self._building_last_place[name] = (tile, time.time())
+        self._log(f"storage: placing the {LABELS[name]} on boardwalk tile {tile}")
         await asyncio.sleep(random.uniform(0.8, 1.5))
         return True
 
