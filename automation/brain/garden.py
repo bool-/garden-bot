@@ -10,9 +10,11 @@ COSTLY_SEED_PRICE = 200_000_000
 # What a stamped crop waits for: the strong mutation of either weather kind.
 WEATHER_WANTED = ("Frozen", "Thunderstruck", "Dawnlit", "Ambershine")
 # What a plain crop waits for (x6 and x5, a few hours away on average), and the
-# regrow time from which that beats selling it and growing the next one.
+# regrow time from which that beats selling it and growing the next one (they
+# break even between 3 and 4 hours). Nothing waits for a Gold/Rainbow stamp to
+# earn more: pets stamp growing crops too, so the next crop has the same odds.
 PLAIN_WANTED = ("Frozen", "Thunderstruck")
-PLAIN_WAIT_MIN_GROW_S = 2 * 3600
+PLAIN_WAIT_MIN_GROW_S = 4 * 3600
 
 
 class GardenMixin:
@@ -22,7 +24,7 @@ class GardenMixin:
         hold = self._has_granters(s)
         hunt = {sp for sp in self._variant_hunt_species(s) if self._stamp_wanted(s, sp)} if hold else set()
         rings = self._binder_rings(s)
-        held = (self._stamp_holds(s) if hold else set()) | self._weather_holds(s) | self._plain_holds(s)
+        held = self._weather_holds(s) | self._plain_holds(s) | self._last_plant_holds(s)
         # One tile per hunted species waits for its missing variants. The rest
         # keep being harvested: a money crop can fill a hundred tiles and still
         # lack a charged variant.
@@ -48,7 +50,7 @@ class GardenMixin:
                 if sp in food_species and not eco.has_growth_mutation(muts):
                     continue  # pet food; a Gold/Rainbow-stamped one is sold like any money crop
                 if key in held:
-                    continue  # wait for a Gold/Rainbow stamp, or for weather on a stamped crop
+                    continue  # wait for weather, or for the Journal
                 if self._rare_kept(s, sl):
                     continue  # Journal: no seed for it, so it waits for its other variants
                 if sp in hunt and not eco.has_growth_mutation(muts) \
@@ -61,27 +63,6 @@ class GardenMixin:
                     continue
                 out.append((int(tile_id), idx, value))
         return out
-
-    def _stamp_holds(self, s) -> set:
-        """Ripe, unstamped crops worth holding for a Gold/Rainbow stamp: the
-        `max_held_for_stamp` most valuable ones. Two granters stamp a crop or
-        two an hour, so an unlimited hold fills the whole garden and stalls
-        income; everything past the cap is harvested and sold."""
-        cands = []
-        for tile_id, obj in s["garden"].items():
-            if (obj or {}).get("objectType") != "plant":
-                continue
-            for idx, sl in enumerate(obj.get("slots") or []):
-                if not sl or s["now"] < sl.get("endTime", 0):
-                    continue
-                sp, muts = sl.get("species"), sl.get("mutations") or []
-                if eco.base_price(sp) < self.hold_min_base or eco.has_growth_mutation(muts):
-                    continue
-                cands.append((eco.crop_value(sp, sl.get("size", 50), muts), (int(tile_id), idx)))
-        cands.sort(key=lambda c: c[0], reverse=True)
-        if self.max_held > 0:
-            cands = cands[: self.max_held]
-        return {key for _, key in cands}
 
     def _weather_holds(self, s) -> set:
         """Ripe Gold/Rainbow crops worth leaving on the plant: weather only
@@ -132,19 +113,36 @@ class GardenMixin:
                 sp, muts, ripe_at = sl.get("species"), sl.get("mutations") or [], sl.get("endTime", 0)
                 if not ripe_at <= s["now"] < ripe_at + self.plain_wait_h * 3_600_000:
                     continue
-                if eco.base_price(sp) < self.hold_min_base or eco.has_growth_mutation(muts) \
-                        or not eco.is_multi_harvest(obj.get("species")):
+                if eco.base_price(sp) < self.hold_min_base or eco.has_growth_mutation(muts):
                     continue
-                if sl.get("startTime"):
-                    grow_s = (ripe_at - sl["startTime"]) / 1000
-                else:
-                    grow_s = (eco.CROPS.get(sp) or {}).get("secondsToMature", 0)
+                grow_s = (ripe_at - (sl.get("startTime") or ripe_at)) / 1000
                 if grow_s < PLAIN_WAIT_MIN_GROW_S or not any(eco.can_gain(muts, v) for v in PLAIN_WANTED):
                     continue
                 if self._journal_active(s) and self._crop_new(s, sp, sl.get("size", 50), muts):
                     continue
                 holds.add((int(tile_id), idx))
         return holds
+
+    def _last_plant_holds(self, s) -> set:
+        """Valuable single-harvest crops with no seed left: harvesting the last
+        one ends its Journal hunt, so one per species stays planted for as long
+        as it can still log something."""
+        best: Dict[str, Tuple[int, Tuple[int, int]]] = {}
+        if not (self.journal_first_active and self._journal_active(s)):
+            return set()
+        seeds = self._usable_seeds(s)
+        for tile_id, obj in s["garden"].items():
+            species = (obj or {}).get("species")
+            if (obj or {}).get("objectType") != "plant" or species in seeds or eco.is_multi_harvest(species):
+                continue
+            for idx, sl in enumerate(obj.get("slots") or []):
+                if not sl or eco.base_price(sl.get("species")) < self.hold_min_base:
+                    continue
+                sp, muts = sl["species"], sl.get("mutations") or []
+                if self._can_still_log(s, sp, muts) and not self._crop_new(s, sp, sl.get("size", 50), muts):
+                    best[sp] = max(best.get(sp, (-1, (0, 0))),
+                                   (eco.crop_value(sp, sl.get("size", 50), muts), (int(tile_id), idx)))
+        return {key for _, key in best.values()}
 
     async def harvest_valuable_step(self, s) -> bool:
         return await self.harvest_batch_step(s, cheap=False)

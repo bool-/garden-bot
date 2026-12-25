@@ -41,11 +41,12 @@ GROUPS = [
             ("journal_then_profit", "Journal, then profit"), ("profit", "Profit"),
             ("journal", "Journal"), ("pets", "Pets")]),
     ]),
-    ("Money", "What to hold for a Gold/Rainbow stamp and when to sell.", [
-        ("num", "hold_for_gold_min_base_price", "Hold crops for a stamp above",
+    ("Money", "What to leave on the plant for weather and when to sell.", [
+        ("num", "hold_for_gold_min_base_price", "Let crops wait for weather above",
          "Ripe crops worth less are sold right away", 50_000, 0, 10_000_000, _coins, 1),
-        ("num", "max_held_for_stamp", "Hold at most",
-         "Ripe crops waiting for a stamp (the most valuable). The rest are sold. 0 = no limit", 5, 0, 300, _plain, 1),
+        ("num", "plain_weather_wait_hours", "Let plain crops wait for weather",
+         "Hours a ripe, slow-growing crop waits for Frozen or Thunderstruck. 0 = sell it once ripe",
+         2, 0, 72, _plain, 1),
         ("num", "stamped_weather_wait_hours", "Let Gold/Rainbow crops wait for weather",
          "Hours a ripe stamped crop stays planted to catch weather and lunar mutations. 0 = sell it once ripe",
          12, 0, 240, _plain, 1),
@@ -98,7 +99,7 @@ GROUPS = [
 
 INT_KEYS = {"hold_for_gold_min_base_price", "cheap_crop_value", "sell_when_produce_count", "min_coins_to_keep",
             "food_tiles_per_pet", "egg_tiles", "spare_granters_to_keep", "journal_tiles",
-            "max_held_for_stamp", "stamped_weather_wait_hours", "egg_coin_reserve", "egg_max_cost_per_entry"}
+            "plain_weather_wait_hours", "stamped_weather_wait_hours", "egg_coin_reserve", "egg_max_cost_per_entry"}
 
 
 class ChoiceSwitcher(QWidget):

@@ -122,7 +122,7 @@ class DashboardPage(QWidget):
 
         self.coins = CoinsTile()
         self.k_session = KpiTile("This session")
-        self.k_held = KpiTile("Held for stamp")
+        self.k_held = KpiTile("Ripe, unstamped")
         self.k_eggs = KpiTile("Eggs growing")
         self.k_cmds = KpiTile("Commands")
         mlay.addWidget(gap_grid([self.coins, self.k_session, self.k_held, self.k_eggs, self.k_cmds], [7, 5, 5, 5, 5]))

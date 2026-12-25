@@ -171,7 +171,7 @@ class JournalCompletionTest(unittest.TestCase):
         self.brain = self.make(plain_weather_wait_hours=0)
         s = self.snap({"Sunflower": UNCHARGED, "Corn": ["Normal"]}, seeds=["Sunflower", "Corn"],
                       garden={str(t): plant("Sunflower") for t in range(200)})
-        self.assertEqual(len(self.brain._harvest_targets(s)), 200 - self.brain.max_held)
+        self.assertEqual(len(self.brain._harvest_targets(s)), 199)  # one waits for the Journal
         self.assertTrue(self.brain._journal_room_candidates(s))  # and makes room for Corn
 
     def test_the_held_tile_is_one_that_can_still_log(self):

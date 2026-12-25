@@ -6,7 +6,7 @@ Each tile reads at a glance:
 - growing: faint icon, a green fill rising from the bottom with maturity
 - ripe: full colour icon with a soft glow
 - Gold / Rainbow stamp: coloured border plus a G / R corner badge
-- held for a stamp: orange ring; pet food: green diamond
+- valuable and unstamped, may wait for weather: orange ring; pet food: green diamond
 - mutations: up to three coloured dots along the bottom
 - eggs: egg icon coloured by rarity with a purple hatch-progress fill
 

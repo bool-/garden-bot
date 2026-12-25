@@ -65,9 +65,6 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         "min_coins_to_keep": ("min_coins", int),
         "buy_shops": ("shops", list),
         "hold_for_gold_min_base_price": ("hold_min_base", int),
-        # At most this many ripe crops wait for a Gold/Rainbow stamp (the most
-        # valuable ones); the rest are harvested and sold. 0 = no limit.
-        "max_held_for_stamp": ("max_held", int),
         # A ripe Gold/Rainbow crop waits up to this many hours for the weather
         # and lunar mutations it still lacks. 0 = harvest it once ripe.
         "stamped_weather_wait_hours": ("weather_wait_h", float),
@@ -120,7 +117,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
     }
     DEFAULTS = {
         "min_coins_to_keep": 0, "buy_shops": ["seed", "egg"], "hold_for_gold_min_base_price": 100_000,
-        "max_held_for_stamp": 20, "stamped_weather_wait_hours": 72, "plain_weather_wait_hours": 12,
+        "stamped_weather_wait_hours": 72, "plain_weather_wait_hours": 12,
         "rainbow_team": False, "feed_pets_below": 0.8,
         "food_tiles_per_pet": 2, "sell_when_produce_count": 20, "sell_when_value_over": 5_000_000,
         "harvest_batch": 12, "never_plant": [], "never_harvest": [], "tools_to_buy": [], "egg_tiles": 8,
@@ -361,12 +358,12 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
 
     def _summarize(self, s) -> Dict[str, Any]:
         """Snapshot of the brain's view for the UI."""
-        held = len(self._stamp_holds(s)) if self._has_granters(s) else 0
+        held = len(self._weather_holds(s) | self._plain_holds(s))
         pets = {p.get("petSpecies"): self._food_plan(s).get(p["id"]) for p in s["pets"] if p}
         return {
             "coins": s["coins"],
             "granters_working": self._granters_working(s),
-            "held_for_stamp": held,
+            "held_for_weather": held,
             "ready_to_harvest": len(self._harvest_targets(s)),
             "egg_tiles": len(self._egg_tiles(s)),
             "goal": "journal" if self.journal_first_active else ("pets" if self.focus == "pets" else "profit"),
