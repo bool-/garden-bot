@@ -280,7 +280,10 @@ class GardenMixin:
         # Tiles each species needs; what it grows beyond that may go.
         keep = {sp: 1 for sp in hunt | self._journal_wanted_species(s)}
         for sp in patches:
-            keep[sp] = PATCH_TILES + (sp in hunt)
+            # Tiles holding a rare crop come on top, or a patch that is short digs
+            # up the seedling it just planted, over and over.
+            held = planted.get(sp, 0) - self._patch_tiles(s, sp)
+            keep[sp] = PATCH_TILES + (sp in hunt) + held
         for food, n in food_need.items():
             keep[food] = max(keep.get(food, 0), n)
         rings = self._binder_rings(s)
