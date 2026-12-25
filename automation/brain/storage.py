@@ -187,9 +187,9 @@ class StorageMixin:
 
     # ------------------------------------------------------------- tool shack
     def _idle_tools(self, s) -> List[str]:
-        """Tool stacks in the bag that the bot never uses. The Shovel, the
-        Camera and mutation potions are only looked for in the bag."""
-        used = {"Shovel", "Camera"} | set(eco.POTION_MUTATIONS)
+        """Tool stacks in the bag that the bot has no use for now. The Shovel,
+        the Camera and mutation potions are only looked for in the bag."""
+        used = {"Shovel", "Camera"} | set(eco.POTION_MUTATIONS) | self._tools_in_use(s)
         return sorted(i["toolId"] for i in s["items"]
                       if i.get("itemType") == "Tool" and i.get("toolId") and not i.get("id")
                       and i["toolId"] not in used and i["toolId"] not in s["locked"])
@@ -301,7 +301,7 @@ class StorageMixin:
         stored = [i for i in hutch.get("items") or [] if i.get("itemType") == "Pet"]
         room = int(hutch.get("capacitySlots") or 0) - len(stored) - room_used
         # Hatch-boost pets are kept like the account's own: see hatchteam.py.
-        originals = (self._original_pets or set()) | self._hatch_booster_ids(s)
+        originals = (self._original_pets or set()) | self._hatch_booster_ids(s) | self._displaced_ids()
         rank = lambda p: (eco.pet_score(p), float(p.get("targetScale") or 0))  # noqa: E731
         for p in sorted(self._inventory_pets(s), key=rank, reverse=True):
             sp = p.get("petSpecies")

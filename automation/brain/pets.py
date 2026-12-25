@@ -142,6 +142,8 @@ class PetsMixin:
 
     async def improve_team_step(self, s) -> bool:
         """Swap a better pet from the bag into the active team."""
+        if self._thunder_errand:
+            return False  # the wolf is cooling down in a slot it gives back
         incoming, outgoing = self._team_plan(s)
         if not incoming or not outgoing:
             return False
@@ -190,7 +192,7 @@ class PetsMixin:
 
     def _bench_keep(self, s) -> Dict[str, str]:
         """Steps 2-4 of the keep policy: pets the hutch must not take."""
-        out: Dict[str, str] = {}
+        out: Dict[str, str] = {pid: "Back on the team soon" for pid in self._displaced_ids()}
         incoming, _ = self._team_plan(s)
         for p in incoming:
             out[p["id"]] = "Swaps in next"
