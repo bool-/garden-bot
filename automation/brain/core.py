@@ -71,6 +71,9 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         # A ripe Gold/Rainbow crop waits up to this many hours for the weather
         # and lunar mutations it still lacks. 0 = harvest it once ripe.
         "stamped_weather_wait_hours": ("weather_wait_h", float),
+        # A ripe crop without a stamp waits up to this many hours for Frozen or
+        # Thunderstruck, if it is valuable and slow to regrow. 0 = don't wait.
+        "plain_weather_wait_hours": ("plain_wait_h", float),
         # Field Rainbow granters in every team slot, ahead of Journal pets.
         "rainbow_team": ("rainbow_team", bool),
         "food_tiles_per_pet": ("food_tiles_per_pet", int),
@@ -117,7 +120,8 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
     }
     DEFAULTS = {
         "min_coins_to_keep": 0, "buy_shops": ["seed", "egg"], "hold_for_gold_min_base_price": 100_000,
-        "max_held_for_stamp": 20, "stamped_weather_wait_hours": 72, "rainbow_team": False, "feed_pets_below": 0.8,
+        "max_held_for_stamp": 20, "stamped_weather_wait_hours": 72, "plain_weather_wait_hours": 12,
+        "rainbow_team": False, "feed_pets_below": 0.8,
         "food_tiles_per_pet": 2, "sell_when_produce_count": 20, "sell_when_value_over": 5_000_000,
         "harvest_batch": 12, "never_plant": [], "never_harvest": [], "tools_to_buy": [], "egg_tiles": 8,
         "big_egg_share": 0.25, "cheap_crop_value": 10_000, "never_hatch": [], "sell_original_pets": False,
@@ -458,7 +462,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "shop_if_restocked": "shopping", "sell_if_needed": "selling",
                  "sell_pets_step": "selling pets", "hatch_step": "hatching eggs", "finish_hatch_errand": "restoring the team",
                  "harvest_valuable_step": "harvesting", "plant_step": "planting",
-                 "upgrade_step": "upgrading tiles", "harvest_cheap_step": "harvesting cheap crops",
+                 "upgrade_step": "upgrading tiles", "reroll_step": "rerolling rare patches", "harvest_cheap_step": "harvesting cheap crops",
                  "journal_step": "logging journal", "camera_step": "getting the Camera",
                  "hutch_step": "filling the hutch", "silo_step": "storing seeds", "shack_step": "storing tools",
                  "potion_step": "using journal potions", "milestone_step": "claiming journal rewards", "thundercharge_step": "thundercharging crops"}
@@ -470,7 +474,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step, self.shack_step,
                  self.sell_pets_step, self.hatch_step,
                  self.harvest_valuable_step, self.plant_step, self.upgrade_step,
-                 self.harvest_cheap_step]
+                 self.harvest_cheap_step, self.reroll_step]
         if self._bag_used(s) >= INVENTORY_CAPACITY:
             # Full bag: every harvest (pet food included) is rejected until
             # something is sold, so make room first. Log new Journal entries

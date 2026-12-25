@@ -28,6 +28,13 @@ CHARGED_ONLY_TILES = 16
 # Rare patch forms: tiles per patch species, and how many species at once.
 PATCH_TILES = 3
 PATCH_SPECIES = 4
+# A planted patch shows at once whether it rolled the rare form, so a cheap one
+# is dug up and planted again until RARE_WAITING rare crops wait for variants
+# (RARE_WAITING_MAX when a missing variant fits none of those).
+RARE_WAITING = 3
+RARE_WAITING_MAX = 6
+REROLL_SEED_PRICE = 10_000
+REROLL_SEED_RESERVE = 50
 
 
 class JournalMixin:
@@ -180,7 +187,39 @@ class JournalMixin:
     def _patch_hunt(self, s, any_focus: bool = False) -> List[str]:
         """Patch species to grow several tiles of right now, for the rare form."""
         seeds = self._usable_seeds(s)
-        return [sp for sp in self._rare_patches_missing(s, any_focus) if sp in seeds][:PATCH_SPECIES]
+        return [sp for sp in self._rare_patches_missing(s, any_focus)
+                if sp in seeds and (any_focus or not self._enough_rares(s, sp))][:PATCH_SPECIES]
+
+    def _enough_rares(self, s, species) -> bool:
+        """Enough rare crops of this patch are waiting to log what is missing."""
+        rare = eco.RARE_PATCH[species]
+        waiting = [sl.get("mutations") or [] for o in s["garden"].values() for sl in (o or {}).get("slots") or []
+                   if sl and sl.get("species") == rare and self._rare_kept(s, sl)]
+        if len(waiting) < RARE_WAITING or len(waiting) >= RARE_WAITING_MAX:
+            return len(waiting) >= RARE_WAITING_MAX
+        missing = (self._variant_goal(s) - self._logged_crop_variants(s, rare)) & set(eco.MUTATIONS)
+        return all(any(eco.can_gain(muts, v) for muts in waiting) for v in missing)
+
+    def _reroll_candidates(self, s) -> List[int]:
+        """Cheap patch plants that came up without the rare form."""
+        seeds, rings = self._usable_seeds(s), self._binder_rings(s)
+        hunt, out = self._variant_hunt_species(s), []
+        for sp in self._patch_hunt(s):
+            if (eco.CROPS.get(sp) or {}).get("seedPrice", 0) > REROLL_SEED_PRICE or seeds[sp] <= REROLL_SEED_RESERVE:
+                continue
+            tiles = []
+            for tile_id, obj in s["garden"].items():
+                slots = [x for x in (obj or {}).get("slots") or [] if x]
+                if (obj or {}).get("species") != sp or not slots or int(tile_id) in rings or self._holds_rare(s, obj):
+                    continue  # no slots: the server hasn't shown the roll yet
+                if any(x.get("locked") or eco.has_growth_mutation(x.get("mutations")) for x in slots):
+                    continue
+                tiles.append((min(x.get("endTime", 0) for x in slots), int(tile_id)))
+            tiles.sort()
+            if sp in hunt:
+                tiles = tiles[1:]  # the oldest one grows on for the plain form's own variants
+            out += [t for _, t in tiles][: seeds[sp] - REROLL_SEED_RESERVE]
+        return out[: self.upgrade_per_tick]
 
     def _rare_kept(self, s, slot) -> bool:
         """A rare patch crop that can still pick up a variant its species

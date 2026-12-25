@@ -9,6 +9,10 @@ from .journal import PATCH_TILES
 COSTLY_SEED_PRICE = 200_000_000
 # What a stamped crop waits for: the strong mutation of either weather kind.
 WEATHER_WANTED = ("Frozen", "Thunderstruck", "Dawnlit", "Ambershine")
+# What a plain crop waits for (x6 and x5, a few hours away on average), and the
+# regrow time from which that beats selling it and growing the next one.
+PLAIN_WANTED = ("Frozen", "Thunderstruck")
+PLAIN_WAIT_MIN_GROW_S = 2 * 3600
 
 
 class GardenMixin:
@@ -18,7 +22,7 @@ class GardenMixin:
         hold = self._has_granters(s)
         hunt = {sp for sp in self._variant_hunt_species(s) if self._stamp_wanted(s, sp)} if hold else set()
         rings = self._binder_rings(s)
-        held = (self._stamp_holds(s) if hold else set()) | self._weather_holds(s)
+        held = (self._stamp_holds(s) if hold else set()) | self._weather_holds(s) | self._plain_holds(s)
         # One tile per hunted species waits for its missing variants. The rest
         # keep being harvested: a money crop can fill a hundred tiles and still
         # lack a charged variant.
@@ -109,6 +113,37 @@ class GardenMixin:
                         continue
                     holds.add((int(tile_id), idx))
         self._stamped_since = since
+        return holds
+
+    def _plain_holds(self, s) -> set:
+        """Ripe, unstamped, valuable crops that regrow slowly wait for Frozen or
+        Thunderstruck, up to a limit counted from when they ripened. The same
+        Journal exceptions as for stamped crops apply."""
+        holds = set()
+        if self.plain_wait_h <= 0:
+            return holds
+        rings, patches = self._binder_rings(s), set(self._patch_hunt(s))
+        for tile_id, obj in s["garden"].items():
+            if (obj or {}).get("objectType") != "plant" or int(tile_id) in rings or obj.get("species") in patches:
+                continue
+            for idx, sl in enumerate(obj.get("slots") or []):
+                if not sl:
+                    continue
+                sp, muts, ripe_at = sl.get("species"), sl.get("mutations") or [], sl.get("endTime", 0)
+                if not ripe_at <= s["now"] < ripe_at + self.plain_wait_h * 3_600_000:
+                    continue
+                if eco.base_price(sp) < self.hold_min_base or eco.has_growth_mutation(muts) \
+                        or not eco.is_multi_harvest(obj.get("species")):
+                    continue
+                if sl.get("startTime"):
+                    grow_s = (ripe_at - sl["startTime"]) / 1000
+                else:
+                    grow_s = (eco.CROPS.get(sp) or {}).get("secondsToMature", 0)
+                if grow_s < PLAIN_WAIT_MIN_GROW_S or not any(eco.can_gain(muts, v) for v in PLAIN_WANTED):
+                    continue
+                if self._journal_active(s) and self._crop_new(s, sp, sl.get("size", 50), muts):
+                    continue
+                holds.add((int(tile_id), idx))
         return holds
 
     async def harvest_valuable_step(self, s) -> bool:
@@ -274,6 +309,8 @@ class GardenMixin:
         for food in self._food_plan(s).values():
             food_need[food] = food_need.get(food, 0) + self.food_tiles_per_pet
         need += sum(max(0, n - planted.get(f, 0)) for f, n in food_need.items())
+        # Patches make room out of cheap plants only, never a money crop.
+        money_need = need
         need += sum(max(0, PATCH_TILES - self._patch_tiles(s, sp) - (sp in hunt and sp not in growing)) for sp in patches)
         if not need:
             return []
@@ -314,7 +351,16 @@ class GardenMixin:
             tiles.sort()
             priced += tiles[: planted[sp] - keep[sp]]  # the most valuable ones stay
         priced.sort()
-        return [t for _, t in priced[: min(need, self.upgrade_per_tick)]]
+        out = []
+        for _, tile in priced:
+            if len(out) >= min(need, self.upgrade_per_tick):
+                break
+            if eco.base_price(s["garden"][str(tile)].get("species")) >= self.hold_min_base:
+                if money_need <= 0:
+                    continue
+                money_need -= 1
+            out.append(tile)
+        return out
 
     def _upgrade_candidates(self, s) -> List[int]:
         ring = self._ring_dig_candidates(s)
@@ -356,7 +402,13 @@ class GardenMixin:
         return out[: min(self.upgrade_per_tick, spare_seeds)]
 
     async def upgrade_step(self, s) -> bool:
-        tiles = self._upgrade_candidates(s)
+        return await self._dig(s, self._upgrade_candidates(s), "dug up {} low-value plant(s) ({}) to replant better")
+
+    async def reroll_step(self, s) -> bool:
+        """Runs last, when nothing else needs doing."""
+        return await self._dig(s, self._reroll_candidates(s), "dug up {} plant(s) ({}) to roll for the rare form again")
+
+    async def _dig(self, s, tiles: List[int], message: str) -> bool:
         if not tiles:
             return False
         removed = []
@@ -385,5 +437,5 @@ class GardenMixin:
             removed.append(s["garden"].pop(str(tile), {}).get("species"))
             await asyncio.sleep(random.uniform(0.5, 1.2))
         if removed:
-            self._log(f"dug up {len(removed)} low-value plant(s) ({', '.join(sorted(set(filter(None, removed))))}) to replant better")
+            self._log(message.format(len(removed), ", ".join(sorted(set(filter(None, removed))))))
         return bool(removed)

@@ -168,6 +168,7 @@ class JournalCompletionTest(unittest.TestCase):
         self.assertEqual(self.brain._patch_hunt(s), [])
 
     def test_a_hunted_money_crop_is_still_harvested(self):
+        self.brain = self.make(plain_weather_wait_hours=0)
         s = self.snap({"Sunflower": UNCHARGED, "Corn": ["Normal"]}, seeds=["Sunflower", "Corn"],
                       garden={str(t): plant("Sunflower") for t in range(200)})
         self.assertEqual(len(self.brain._harvest_targets(s)), 200 - self.brain.max_held)
