@@ -37,6 +37,17 @@ class JournalStuckTest(Base):
         self.assertEqual(self.brain.client.sent[-1]["storagePetId"], "bee")
         self.assertIsNone(self.brain._load_errand())
 
+    def test_slow_wolf_never_charges_before_the_game_says_so(self):
+        self.go(self.brain.thundercharge_step, self.struck(hutch=[TIRED]))
+        out = self.struck(pets=[WORM, TIRED], hutch=[BEE])
+        self.brain._thunder_since -= 30 * 60  # a weak pet recharges slower than 300 s
+        self.assertFalse(self.go(self.brain.thundercharge_step, out))
+        self.assertEqual(len(self.kinds()), 1)
+        self.brain._thunder_since -= 30 * 60  # stuck for good: give the slot back
+        self.assertTrue(self.go(self.brain.thundercharge_step, out))
+        self.assertEqual(self.brain.client.sent[-1]["petSlotId"], "wolf")
+        self.assertFalse(self.go(self.brain.thundercharge_step, self.struck(hutch=[TIRED])))
+
     def test_wolf_stays_out_while_more_crops_wait(self):
         s = self.snap({"Corn": UNCHARGED, "Beet": UNCHARGED}, hutch=[WOLF],
                       garden={"21": plant("Corn", "Thunderstruck"), "88": plant("Beet", "Thunderstruck")})

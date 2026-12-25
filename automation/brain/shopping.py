@@ -6,7 +6,25 @@ from .common import *  # noqa: F401,F403
 from .common import _now_ms  # noqa: F401
 
 
+BIG_SEED_PRICE = 1_000_000_000  # seeds this expensive wait while saving up
+SAVINGS_CUSHION = 1.05  # small purchases must not leave us just short of the goal
+
+
 class ShoppingMixin:
+    def _saving_for(self, s) -> Optional[str]:
+        """The seed we are saving up for, until we hold or grow one."""
+        sp = self.save_for_seed
+        crop = eco.CROPS.get(sp) or {}
+        if not crop.get("seedPrice") or crop.get("webUnavailable") or sp in self._seed_counts(s) \
+                or any((o or {}).get("species") == sp for o in s["garden"].values()):
+            return None
+        return sp
+
+    def _savings_floor(self, s) -> int:
+        """Coins that eggs and other big seeds must leave alone."""
+        sp = self._saving_for(s)
+        return int(eco.CROPS[sp]["seedPrice"] * SAVINGS_CUSHION) if sp else 0
+
     # ------------------------------------------------------------------ shop
     def _tool_needed(self, s, tool_id) -> bool:
         """Tool shop: only what the bot actually uses (config tools_to_buy), plus
@@ -45,6 +63,13 @@ class ShoppingMixin:
         wanted: Dict[str, List[Tuple[dict, int]]] = {}
         coins = s["coins"]
         skip_seeds = self._never_buy_seeds(s)  # siloed / Journal-complete species
+        goal, floor = self._saving_for(s), self._savings_floor(s)
+        goal_price = (eco.CROPS.get(goal) or {}).get("seedPrice", 0)
+        in_stock = goal and any((e or {}).get("species") == goal and int(e.get("initialStock", 0)) > 0
+                                for k in self._shop_keys() if self.STALL_FOR.get(k) in eco.STALLS
+                                for e in (s["shops"].get(k) or {}).get("inventory") or [])
+        set_aside = goal_price if in_stock and coins - self.min_coins >= goal_price else 0
+        coins -= set_aside  # it is here and we can pay: nothing else may spend this
         # Items that would take a new bag slot are skipped while the bag is
         # nearly full; stacks the bag already holds still fill up.
         free_slots = INVENTORY_CAPACITY - self._bag_used(s) - BAG_SLOTS_RESERVED
@@ -112,6 +137,13 @@ class ShoppingMixin:
                     left = min(left, self._potions_wanted(s, key))
                     if price:
                         left = min(left, max(0, int((coins - self.potion_coin_reserve) // price)))
+                    if left <= 0:
+                        continue
+                if kind == "Seed" and key == goal:
+                    left = min(left, 1)
+                    coins, set_aside = coins + set_aside, 0
+                elif kind == "Seed" and price >= BIG_SEED_PRICE and floor:
+                    left = min(left, max(0, int((coins - floor) // price)))
                     if left <= 0:
                         continue
                 if price:
