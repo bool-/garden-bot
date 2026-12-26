@@ -142,10 +142,8 @@ MILESTONES = {
 
 
 class MilestonesMixin:
-    def _claimable_milestones(self, s) -> List[Tuple[str, int, tuple]]:
-        """Rewards that fit the bag, best first: coins and dust, then whatever
-        joins a stack already held, then new stacks while there is room."""
-        journal = s["data"].get("journal") or {}
+    def _reward_stacks(self, s) -> collections.Counter:
+        """How many of each tool, egg and decor a reward could be added to."""
         held = collections.Counter()
         for i in s["items"]:
             key = i.get("toolId") or i.get("eggId") or i.get("decorId")
@@ -154,6 +152,13 @@ class MilestonesMixin:
         for i in (self._storage(s, SHACK) or {}).get("items") or []:
             if i.get("toolId") and i["toolId"] not in held:
                 held[i["toolId"]] = int(i.get("quantity", 1))  # the reward joins the shack's stack
+        return held
+
+    def _claimable_milestones(self, s) -> List[Tuple[str, int, tuple]]:
+        """Rewards that fit the bag, best first: coins and dust, then whatever
+        joins a stack already held, then new stacks while there is room."""
+        journal = s["data"].get("journal") or {}
+        held = self._reward_stacks(s)
         room = INVENTORY_CAPACITY - self._bag_used(s) > CLAIM_FREE_SLOTS
         found = []
         for section in ("produce", "pets"):
