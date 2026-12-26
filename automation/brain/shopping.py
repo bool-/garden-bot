@@ -169,6 +169,7 @@ class ShoppingMixin:
                     continue  # tools only once the account has some money
                 item = {k: v for k, v in entry.items() if k != "initialStock"}
                 wanted.setdefault(shop_key, []).append((item, left))
+        self._add_quest_buys(s, wanted, held, coins)
         return wanted
 
     @staticmethod
