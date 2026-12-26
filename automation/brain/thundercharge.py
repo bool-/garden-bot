@@ -79,6 +79,23 @@ class ThunderchargeMixin:
                 best = (rank, tile, species)
         return (best[1], best[2]) if best else None
 
+    def _charge_holds(self, s) -> set:
+        """One ripe Thunderstruck crop per species still missing Thundercharged
+        stays on its plant until the ThunderWolf gets to it."""
+        found = self._thunder_pet(s) if self.journal_first_active and self._journal_active(s) else None
+        if not found or float(found[0].get("hunger") or 0) <= 0:
+            return set()
+        best, done = {}, set()
+        for tile_id, obj in s["garden"].items():
+            for idx, sl in enumerate((obj or {}).get("slots") or []):
+                sp, muts = (sl or {}).get("species"), (sl or {}).get("mutations") or []
+                if "Thundercharged" in muts:
+                    done.add(sp)  # logs the entry once it is ripe
+                elif sl and "Thunderstruck" in muts and not sl.get("preserved") and s["now"] >= sl.get("endTime", 0) \
+                        and "Thundercharged" not in self._logged_crop_variants(s, sp):
+                    best[sp] = min(best.get(sp, (GARDEN_TILES, 0)), (int(tile_id), idx))
+        return {key for sp, key in best.items() if sp not in done}
+
     # ---------------------------------------------------- unfinished errand
     @staticmethod
     def _save_errand(errand: Optional[dict], key: str = "thunder_errand"):

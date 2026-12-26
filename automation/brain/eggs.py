@@ -5,6 +5,12 @@ import math
 from .common import *  # noqa: F401,F403
 from .common import _now_ms  # noqa: F401
 from .hatchteam import HATCH_BATCH, HATCH_WAIT_MS
+from .rolls import PITY, expected_rolls
+
+# The bot has crops to tend too, so eggs that hatch within minutes only get as
+# many tiles as this many hatches a day can use (but never fewer than the min).
+JOURNAL_HATCHES_PER_DAY = 400
+FAST_EGG_TILES_MIN = 8
 
 
 class EggsMixin:
@@ -83,6 +89,20 @@ class EggsMixin:
             value += (w / total) * gain
         return value
 
+    def _egg_entry_rate(self, s, egg_id: str, growing: int = 0) -> float:
+        """Expected new pet Journal entries per hatching second. Counts how
+        close this egg is to its guaranteed Gold or Rainbow; the ones already
+        growing use up misses, so the tiles spread over several eggs."""
+        weights = (eco.EGGS.get(egg_id) or {}).get("weights") or {}
+        total = sum(weights.values()) or 1
+        pity = (((s["data"].get("pityCounters") or {}).get("egg") or {}).get(egg_id) or {}).get("growthMutation") or {}
+        rate = self._egg_journal_value(s, egg_id)
+        for variant in PITY:
+            missing = sum(w for sp, w in weights.items() if variant not in self._logged_pet(s, sp)[0]) / total
+            rate += missing * (1 / expected_rolls(variant, int(pity.get(variant) or 0) + growing)
+                               - self.PET_VARIANT_ODDS[variant])
+        return rate / max(1, eco.egg_hatch_seconds(egg_id))
+
     def _egg_difficulty(self, s, egg_id: str) -> float:
         """Expected hatching seconds for this egg's hardest missing variant."""
         weights = (eco.EGGS.get(egg_id) or {}).get("weights") or {}
@@ -117,10 +137,10 @@ class EggsMixin:
         return max(0, limit)
 
     def _choose_egg(self, s) -> Optional[str]:
-        """Journal-first: eggs with a never-logged pet first, then the egg with
-        the hardest missing Gold/Rainbow pet, and none at all once no egg can
-        log anything (the tiles go to crops instead of hatching duplicates to
-        sell).
+        """Journal-first: eggs with a never-logged pet first (the hardest one
+        of those first), then the egg that logs the most per hour on a tile,
+        and none at all once no egg can log anything (the tiles go to crops
+        instead of hatching duplicates to sell).
 
         Otherwise most egg tiles hatch the fastest egg (every hatch is a
         Gold/Rainbow roll); a share hatches the biggest eggs owned, whose pets
@@ -131,15 +151,17 @@ class EggsMixin:
             return None
         journal = self._journal_active(s)
         if self.journal_first_active and journal:
-            rate = {e: self._egg_journal_value(s, e) / max(1, eco.egg_hatch_seconds(e)) for e in eggs}
+            growing = collections.Counter(o.get("eggId") for _, o in self._egg_tiles(s))
             logged = self._journal(s).get("pets") or {}
-            # An egg that can still hatch a never-logged pet (the Phoenix) goes
-            # first, then the one whose rarest missing pet variant takes the
-            # longest; between equals, the most new entries per hatch-second.
-            best = max(eggs, key=lambda e: (
-                rate[e] > 0 and any(p not in logged for p in (eco.EGGS.get(e) or {}).get("weights") or {}),
-                rate[e] > 0 and self._egg_difficulty(s, e), rate[e]))
-            return best if rate[best] > 0 else None
+            ranks = {}
+            for e in eggs:
+                rate = self._egg_entry_rate(s, e, growing[e])
+                room = JOURNAL_HATCHES_PER_DAY * eco.egg_hatch_seconds(e) / 86400
+                if self._egg_journal_value(s, e) <= 0 or growing[e] >= max(FAST_EGG_TILES_MIN, room):
+                    continue
+                new = any(p not in logged for p in (eco.EGGS.get(e) or {}).get("weights") or {})
+                ranks[e] = (new, self._egg_difficulty(s, e) if new else 0, rate)
+            return max(ranks, key=ranks.get) if ranks else None
         fast = min(eggs, key=eco.egg_hatch_seconds)
         logged_pets = set((s["data"].get("journal") or {}).get("pets") or {})
 

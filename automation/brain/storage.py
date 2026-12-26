@@ -25,6 +25,7 @@ localTileIndex, decorId, rotation}.
 
 from .common import *  # noqa: F401,F403
 from .journal import CHARGED_VARIANTS
+from .rolls import ROLL_SEEDS
 
 SILO = "SeedSilo"
 SHACK = "ToolShack"
@@ -78,8 +79,8 @@ class StorageMixin:
                 continue  # never logged: the Journal wants it
             if goal - self._logged_crop_variants(s, sp):
                 continue  # still hunting a variant on it
-            if sp in patches:
-                continue  # still rolling for its rare form
+            if sp in patches or (self.journal_first_active and self._rolls_left(s, sp)):
+                continue  # still rolling for its rare form, or for Gold/Rainbow
             pool = held | {sp}
             # Beyond food, Journal tiles and eggs the bot only plants its best
             # seed; keep the top two so the money field never runs dry.
@@ -125,6 +126,8 @@ class StorageMixin:
                 enough = SEASON_PATCH_SEEDS if sp in patches else SEASON_SEEDS
             else:
                 enough = PATCH_SEEDS if sp in patches and cheap else CHARGED_SEEDS
+            if cheap and self._rolls_left(s, sp):
+                enough = max(enough, ROLL_SEEDS)
             if held >= enough:
                 out.add(sp)
         return out
@@ -140,7 +143,7 @@ class StorageMixin:
         rotate through a few species at a time; the rest can wait in the silo."""
         seeds = self._usable_seeds(s)
         busy = set(self._food_plan(s).values()) | self._journal_wanted_species(s) \
-            | self._variant_hunt_species(s) | set(self._patch_hunt(s)) \
+            | self._variant_hunt_species(s) | set(self._patch_hunt(s)) | set(self._variant_rolls(s)) \
             | set(sorted(seeds, key=eco.planting_score, reverse=True)[:2])
         for target in set(self._binder_rings(s).values()):
             busy |= set(self._ring_needs(s, target))

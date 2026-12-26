@@ -73,7 +73,7 @@ GROUPS = [
          "Digs up and replants with the best seed in hand", 1, 2, 100, _times, 1),
     ]),
     ("Eggs", "Every hatch is a roll for a Gold or Rainbow pet.", [
-        ("num", "egg_tiles", "Egg tiles", "Tiles kept growing eggs", 1, 0, 60, _plain, 1),
+        ("num", "egg_tiles", "Egg tiles", "Tiles kept growing eggs. Journal eggs may replace plain Sunflowers, down to 60", 1, 0, 60, _plain, 1),
         ("num", "egg_coin_reserve", "Eggs never spend below",
          "Coins egg buying can't touch. Seeds still can", 1_000_000_000, 0, 1_000_000_000_000, _coins, 1),
         ("choice", "save_for_seed", "Save up for", "Eggs and big seeds except Starweaver leave its price alone until the bot has one", [

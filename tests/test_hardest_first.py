@@ -76,13 +76,13 @@ class OrderTest(Base):
         s = self.snap({"Beet": easy, "Tomato": hard}, seeds=["Beet", "Tomato"], pets=[])
         self.assertLess(self.brain._variant_rank(s, "Tomato"), self.brain._variant_rank(s, "Beet"))
 
-    def test_egg_order_is_missing_pet_then_hardest_variant(self):
+    def test_egg_order_is_missing_pet_then_most_entries_per_hour(self):
         everyone = [p for p in eco.PETS if p != "Phoenix"]
         s = self.pets(self.snap({}, items=[egg("DawnEgg"), egg("MythicalEgg"), egg("AmberEgg"), egg("CommonEgg")]),
                       *everyone, variants=("Normal",))
         self.assertEqual(self.brain._choose_egg(s), "AmberEgg")
         s["items"][:] = [i for i in s["items"] if i.get("eggId") != "AmberEgg"]
-        self.assertEqual(self.brain._choose_egg(s), "MythicalEgg")
+        self.assertEqual(self.brain._choose_egg(s), "CommonEgg")
 
 
 del Base

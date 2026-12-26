@@ -298,7 +298,8 @@ class JournalMixin:
         is growing and every one of its grow slots already carries a mutation
         of that variant's group - a crop holds one mutation per group, so a
         stamp can't land there (e.g. Thunderstruck on Frozen Beet and
-        Lavender). Species not planted yet still count."""
+        Lavender). Species not planted yet still count. Gold doesn't count for
+        a species that is rolling: that finds it without a team slot."""
         produce = self._journal(s).get("produce") or {}
         slots: Dict[str, List[dict]] = {}
         if landable:
@@ -308,11 +309,12 @@ class JournalMixin:
                 for sl in obj.get("slots") or []:
                     if sl and sl.get("species"):
                         slots.setdefault(sl["species"], []).append(sl)
+        rolling = self._variant_rolls(s) if landable else {}
         counts: Dict[str, int] = {}
         for sp in self._usable_seeds(s):
             if sp not in produce:
                 continue
-            logged = self._logged_crop_variants(s, sp)
+            logged = self._logged_crop_variants(s, sp) | ({"Gold"} if sp in rolling else set())
             for v in set(eco.VARIANT_GRANTERS.values()) - logged:
                 group = (eco.MUTATIONS.get(v) or {}).get("group")
                 if landable and group and slots.get(sp) and all(
@@ -418,6 +420,57 @@ class JournalMixin:
                     dosed.add((int(tile_id), idx))
                     used[tool] = used.get(tool, 0) + 1
                     done_species.add(sp)
+        return out + self._charge_feed(s, tiles, held, used, dosed)
+
+    def _charge_sources(self, s) -> Dict[str, str]:
+        """Source mutation -> charged variant something in the garden can turn
+        it into: a binder on its ring, or the ThunderWolf anywhere."""
+        out = {eco.CHARGED_FROM[v]: v for v in set(self._binder_rings(s).values())}
+        wolf = self._thunder_pet(s)
+        if self.journal_first_active and wolf and float(wolf[0].get("hunger") or 0) > 0:
+            out["Thunderstruck"] = "Thundercharged"
+        return out
+
+    def _charge_feed(self, s, tiles, held, used, dosed) -> List[Tuple[str, str, int, int]]:
+        """Potions left over once every first entry had its turn: Dawnlit,
+        Amberlit and Thunderstruck crops are what the binders and the
+        ThunderWolf charge, so one ripe crop per species still missing the
+        charged variant gets its source mutation. Continues used and dosed."""
+        out, sources, rings = [], self._charge_sources(s), self._binder_rings(s)
+        seeds, goal = self._usable_seeds(s), self._variant_goal(s)
+        for tool, source in eco.POTION_MUTATIONS.items():
+            charged = sources.get(source)
+            if not charged or used.get(tool, 0) >= held.get(tool, 0):
+                continue
+            lunar = charged != "Thundercharged"
+            here = [(int(t), o) for t, o in tiles if (o or {}).get("objectType") == "plant"
+                    and (not lunar or rings.get(int(t)) == charged)]
+            # A crop that already carries either one only has to wait.
+            done = {sl.get("species") for _, o in here for sl in o.get("slots") or []
+                    if sl and {source, charged} & set(sl.get("mutations") or [])}
+            group = (eco.MUTATIONS.get(source) or {}).get("group")
+            for tile, obj in here:
+                for idx, sl in enumerate(obj.get("slots") or []):
+                    if used.get(tool, 0) >= held[tool]:
+                        break
+                    if not sl or s["now"] < sl.get("endTime", 0) or sl.get("locked") or sl.get("preserved"):
+                        continue
+                    sp, muts = sl.get("species"), sl.get("mutations") or []
+                    logged = self._logged_crop_variants(s, sp)
+                    if sp in done or (tile, idx) in dosed or (sp, source) in self._potion_pending \
+                            or source not in logged or charged in logged:
+                        continue
+                    if any((eco.MUTATIONS.get(m) or {}).get("group") == group for m in muts):
+                        continue
+                    # No seed to grow another: its other variants of this group
+                    # come first, because this one takes their place for good.
+                    if sp not in seeds and any((eco.MUTATIONS.get(v) or {}).get("group") == group
+                                               and v not in eco.CHARGED_FROM for v in goal - logged):
+                        continue
+                    out.append((tool, source, tile, sl.get("slotId", idx)))
+                    dosed.add((tile, idx))
+                    used[tool] = used.get(tool, 0) + 1
+                    done.add(sp)
         return out
 
     def _potions_wanted(self, s, tool: str) -> int:
@@ -427,6 +480,9 @@ class JournalMixin:
             return 0
         produce = self._journal(s).get("produce") or {}
         missing = sum(1 for sp in produce if mutation not in self._logged_crop_variants(s, sp))
+        charged = self._charge_sources(s).get(mutation)
+        if charged:  # one more for each species it can get charged on
+            missing += sum(1 for sp in produce if charged not in self._logged_crop_variants(s, sp))
         held = sum(int(i.get("quantity", 1)) for i in s["items"] if i.get("toolId") == tool)
         return max(0, missing - held)
 
