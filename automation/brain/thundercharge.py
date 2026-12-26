@@ -10,7 +10,9 @@ offers the button while riding the pet, so the errand is:
 A cooldown only runs down while the pet is on the team, so a wolf put away
 right after use would never be ready again. It is swapped in as soon as a crop
 is waiting, cools down there while the bot does other work, and stays until no
-crop is left to charge. The swap is written to the state file first: if the
+crop is left to charge. An hour on the team empties its food bar, and pets only
+eat there, so a hungry wolf waits for a ripe meal, comes out for it and is fed
+by care_for_pets. The swap is written to the state file first: if the
 bot stops halfway, the next run puts the displaced pet back.
 """
 
@@ -39,6 +41,30 @@ class ThunderchargeMixin:
             if found:
                 return max(found, key=lambda p: float(p.get("hunger") or 0)), where
         return None
+
+    def _wolf_meals(self, s, pet, growing: bool = False) -> List[Tuple[int, int]]:
+        """Crops on the plant that can fill the wolf's bar, biggest that fits
+        first. Never a Gold or Rainbow one, or one the Journal still misses."""
+        info = eco.PETS.get(pet.get("petSpecies")) or {}
+        cap, out = info.get("hungerCap", 0), []
+        for tile_id, obj in s["garden"].items():
+            if (obj or {}).get("objectType") != "plant":
+                continue
+            for idx, sl in enumerate(obj.get("slots") or []):
+                if not sl or sl.get("species") not in info.get("diet", ()) or sl.get("preserved") \
+                        or not (growing or s["now"] >= sl.get("endTime", 0)):
+                    continue
+                sp, size, muts = sl["species"], sl.get("size", 50), sl.get("mutations") or []
+                if eco.has_growth_mutation(muts) or self._crop_new(s, sp, size, muts):
+                    continue
+                value = eco.crop_value(sp, size, muts)
+                out.append((value > cap, abs(cap - value), int(tile_id), idx))
+        return [(tile, idx) for _, _, tile, idx in sorted(out)]
+
+    def _wolf_ready(self, s, pet) -> bool:
+        """It has food in its bar, or can be fed right now."""
+        return float(pet.get("hunger") or 0) > 0 \
+            or (self._bag_used(s) < INVENTORY_CAPACITY and bool(self._wolf_meals(s, pet)))
 
     def _thunder_spot(self, s, skip=frozenset()) -> Optional[Tuple[int, set]]:
         """(tile to stand on, species that would log Thundercharged there)."""
@@ -81,10 +107,14 @@ class ThunderchargeMixin:
 
     def _charge_holds(self, s) -> set:
         """One ripe Thunderstruck crop per species still missing Thundercharged
-        stays on its plant until the ThunderWolf gets to it."""
+        stays on its plant until the ThunderWolf gets to it, and so does one
+        meal while the wolf is hungry."""
         found = self._thunder_pet(s) if self.journal_first_active and self._journal_active(s) else None
-        if not found or float(found[0].get("hunger") or 0) <= 0:
+        if not found:
             return set()
+        hungry = float(found[0].get("hunger") or 0) <= 0
+        if hungry and not self._wolf_meals(s, found[0], growing=True):
+            return set()  # nothing to feed it: don't wait for it
         best, done = {}, set()
         for tile_id, obj in s["garden"].items():
             for idx, sl in enumerate((obj or {}).get("slots") or []):
@@ -94,7 +124,8 @@ class ThunderchargeMixin:
                 elif sl and "Thunderstruck" in muts and not sl.get("preserved") and s["now"] >= sl.get("endTime", 0) \
                         and "Thundercharged" not in self._logged_crop_variants(s, sp):
                     best[sp] = min(best.get(sp, (GARDEN_TILES, 0)), (int(tile_id), idx))
-        return {key for sp, key in best.items() if sp not in done}
+        return {key for sp, key in best.items() if sp not in done} \
+            | set(self._wolf_meals(s, found[0])[:1] if hungry else [])
 
     # ---------------------------------------------------- unfinished errand
     @staticmethod
@@ -162,7 +193,7 @@ class ThunderchargeMixin:
         if time.time() - self._thunder_last_at < STATE_LAG_S:
             return False  # the garden and the team may not show the last charge yet
         found = self._thunder_pet(s)
-        spot = self._thunder_spot(s) if found and float(found[0].get("hunger") or 0) > 0 else None
+        spot = self._thunder_spot(s) if found and self._wolf_ready(s, found[0]) else None
         if not spot:
             return await self._finish_errand(s)
         pet, where = found
@@ -170,14 +201,15 @@ class ThunderchargeMixin:
             return await self._finish_errand(s)  # someone moved it; start over
         cooldown = float((pet.get("abilityCooldowns") or {}).get(ABILITY) or 0) / 1000
         waited = time.time() - self._thunder_since if self._thunder_since else 0.0
-        cooling = cooldown > 0
+        hungry = float(pet.get("hunger") or 0) <= 0
+        cooling = cooldown > 0 or hungry  # both only pass on the team
         if time.time() < self._thunder_next_at:
             return False  # backing off
         if where == "team" and cooling:
             if waited < COOLING_GIVE_UP_S:
                 return False
             self._thunder_next_at = time.time() + REJECTED_BACKOFF_S
-            self._log("thundercharge: the ThunderWolf isn't cooling down, trying again in 6 h")
+            self._log(f"thundercharge: the ThunderWolf isn't {'eating' if hungry else 'cooling down'}, trying again in 6 h")
             return await self._finish_errand(s)
         if where != "team":
             team = [p for p in s["pets"] if p and p.get("id") not in s["locked"]]
@@ -191,7 +223,7 @@ class ThunderchargeMixin:
             await asyncio.sleep(random.uniform(1.0, 2.0))
             if cooling:
                 self._thunder_last_at = time.time()
-                self._log(f"thundercharge: the ThunderWolf takes {out.get('petSpecies')}'s place to cool down")
+                self._log(f"thundercharge: the ThunderWolf takes {out.get('petSpecies')}'s place to {'eat' if hungry else 'cool down'}")
                 return True
         tile, species = spot
         if not await walk_to_tile(self.client, self.gs, tile):
