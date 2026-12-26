@@ -219,6 +219,15 @@ def held_and_stamped(snap: Snapshot):
     return held, held_gold, stamped, stamped_value, names
 
 
+def stamped_note(plan: Dict[str, Any], value: float) -> Tuple[str, str]:
+    """(text, tag) for the ripe Gold/Rainbow crops. The bot leaves most of them
+    on the plant on purpose, so never promise a harvest it isn't about to do."""
+    worth = f"About {short_number(value)} now"
+    if plan.get("held_for_weather"):
+        return f"{worth}, waiting for weather or a moon", "waiting"
+    return worth, "next" if plan.get("ready_to_harvest") else ""
+
+
 # ------------------------------------------------------------------ pets
 
 def stamp_of(pet: dict) -> Tuple[str, str]:
