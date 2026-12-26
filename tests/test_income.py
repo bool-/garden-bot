@@ -41,6 +41,36 @@ class IncomeTest(Base):
         s["garden"]["3"]["slots"][0]["mutations"] = ["Rainbow"]
         self.assertEqual(self.harvested(s), [])
 
+    def test_the_wait_survives_a_restart(self):
+        s = self.snap({"Sunflower": ALL}, garden={"3": plant("Sunflower", "Rainbow")})
+        self.assertEqual(self.harvested(s), [])
+        self.brain._save_stamped_since()
+        s["now"] += 40 * HOUR
+        self.brain = self.make()
+        self.assertEqual(self.harvested(s), [])
+        s["now"] += 32 * HOUR
+        self.assertEqual(self.harvested(s), [3])
+
+    def test_an_empty_garden_or_a_broken_file_does_no_harm(self):
+        s = self.snap({"Sunflower": ALL}, garden={"3": plant("Sunflower", "Rainbow")})
+        self.harvested(s)
+        self.brain._weather_holds({**s, "garden": {}})
+        self.assertEqual(len(self.brain._stamped_since), 1)
+        for bad in ("nonsense", [[1, 2]], [["a", 0, 0, 0]], 5):
+            self.brain._save_errand(bad, "stamped_since")
+            self.assertEqual(self.make()._stamped_since, {})
+
+    def test_saving_the_waits_keeps_the_rest_of_the_state_file(self):
+        self.brain._save_errand({"pet": "a"}, "thunder_errand")
+        s = self.snap({"Sunflower": ALL}, garden={"3": plant("Sunflower", "Rainbow")})
+        self.harvested(s)
+        self.brain._save_stamped_since()
+        self.assertEqual(self.make()._thunder_errand, {"pet": "a"})
+        s["garden"] = {"3": plant("Sunflower")}
+        self.harvested(s)
+        self.brain._save_stamped_since()
+        self.assertEqual(self.make()._stamped_since, {})
+
     def test_zero_hours_turns_the_wait_off(self):
         self.brain = self.make(stamped_weather_wait_hours=0)
         self.assertEqual(self.harvested(self.snap({"Sunflower": ALL}, garden={"3": plant("Sunflower", "Rainbow")})), [3])

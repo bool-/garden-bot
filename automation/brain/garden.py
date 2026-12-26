@@ -117,8 +117,28 @@ class GardenMixin:
                     if self._journal_active(s) and self._crop_new(s, sp, sl.get("size", 50), muts):
                         continue
                     holds.add((int(tile_id), idx))
-        self._stamped_since = since
+        if s["garden"]:  # a state without a garden must not restart every wait
+            self._stamped_since = since
         return holds
+
+    def _load_stamped_since(self) -> Dict[Tuple[int, int, int], int]:
+        """The waits a restart interrupted, so the time limit keeps counting."""
+        out = {}
+        try:
+            for tile, idx, end, since in self._load_errand("stamped_since") or []:
+                out[(int(tile), int(idx), end)] = int(since)
+        except (TypeError, ValueError):
+            return {}
+        return out
+
+    def _save_stamped_since(self):
+        if self._stamped_since == self._stamped_saved:
+            return
+        try:
+            self._save_errand([[*key, since] for key, since in sorted(self._stamped_since.items())], "stamped_since")
+        except OSError as e:
+            print(f"[brain] could not save the weather waits: {e!r}")
+        self._stamped_saved = dict(self._stamped_since)
 
     def _plain_holds(self, s) -> set:
         """Ripe, unstamped, valuable crops that regrow slowly wait for Frozen or
