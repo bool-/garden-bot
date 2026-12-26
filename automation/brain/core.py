@@ -18,10 +18,11 @@ from .storage import StorageMixin
 from .binders import BindersMixin
 from .thundercharge import ThunderchargeMixin
 from .toolbox import ToolboxMixin
+from .trail import TrailMixin
 
 
 class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin,
-            ThunderchargeMixin, HatchTeamMixin, MilestonesMixin, ToolboxMixin, QuestsMixin, RollsMixin):
+            ThunderchargeMixin, HatchTeamMixin, MilestonesMixin, ToolboxMixin, QuestsMixin, TrailMixin, RollsMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -477,7 +478,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "journal_step": "logging journal", "camera_step": "getting the Camera",
                  "hutch_step": "filling the hutch", "silo_step": "storing seeds", "shack_step": "storing tools",
                  "potion_step": "using journal potions", "milestone_step": "claiming journal rewards", "thundercharge_step": "thundercharging crops",
-                 "quest_step": "claiming daily quests",
+                 "quest_step": "claiming quest rewards",
                  "cleanse_step": "cleansing crops", "capsule_step": "opening capsules"}
         if await self._handle_requests(s):
             return True

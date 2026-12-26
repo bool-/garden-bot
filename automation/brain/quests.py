@@ -1,4 +1,4 @@
-"""Claims daily quest rewards.
+"""Claims daily quest rewards, and the Winter Trail rewards their stars unlock.
 
 The game gives three quests a day (easy, medium, hard) and a bonus once all
 three are finished. A finished quest shows completedAt, a claimed one also
@@ -10,8 +10,10 @@ next to nothing compared to the reward.
 
 from .common import *  # noqa: F401,F403
 from .milestones import CLAIM_CONFIRM_S, CLAIM_FREE_SLOTS, STACK_MAX
+from .trail import SEASON_INDEX
 
 BONUS = "bonus"
+TRAIL_ID = "trail:"  # claim ids of trail steps start with this
 QUEST_RETRY_S = 3600  # after a rejection or an unconfirmed claim
 QUEST_COST_SHARE = 0.1  # of a coin reward: the most a buying quest may cost in all
 QUEST_COST_OTHER = 20_000_000  # the same for dust and item rewards
@@ -39,14 +41,16 @@ EGG_RARITY = {
 class QuestsMixin:
     def _quest_reward_fits(self, s, reward) -> bool:
         kind, amount = reward.get("kind"), int(reward.get("quantity") or 0)
-        if kind in ("coins", "dust"):
-            return True
+        if kind not in ("tools", "eggs", "seeds", "decor"):
+            return True  # coins, dust, donuts and cosmetics take no room
         free = INVENTORY_CAPACITY - self._bag_used(s)
         if kind == "decor":  # nothing the bot uses, so only when the bag has space to spare
             return free > CLAIM_FREE_SLOTS
         if kind == "seeds":
             held = sum(int(i.get("quantity", 1)) for i in s["items"]
                        if i.get("itemType") == "Seed" and i.get("species") == reward.get("speciesId"))
+            if self._logs_new_species(s, reward.get("speciesId") or ""):
+                return held > 0 or free > 0  # the Journal misses it: any slot will do
         else:
             key = reward.get("toolId") or reward.get("eggId")
             held = self._reward_stacks(s)[key]
@@ -56,7 +60,7 @@ class QuestsMixin:
 
     def _claimable_quests(self, s) -> List[Tuple[str, dict]]:
         """(claim id, reward) for finished, unclaimed quests that fit the bag:
-        coins and dust first, the bonus last."""
+        coins and dust first, the bonus after them, Winter Trail steps last."""
         daily = s["data"].get("dailyQuests") or {}
         quests = daily.get("quests") or []
         open_ = [(q["instanceId"], q.get("reward") or {}) for q in quests
@@ -64,6 +68,7 @@ class QuestsMixin:
         open_.sort(key=lambda c: c[1].get("kind") not in ("coins", "dust"))
         if quests and daily.get("bonusClaimedAt") is None and all(q.get("completedAt") is not None for q in quests):
             open_.append((f"{daily.get('dayUTC')}:{BONUS}", daily.get("bonusReward") or {}))
+        open_ += [(f"{TRAIL_ID}{step}", reward) for step, reward in self._claimable_trail(s)]
         return [(cid, reward) for cid, reward in open_ if self._quest_reward_fits(s, reward)]
 
     def _add_quest_buys(self, s, wanted, held, coins):
@@ -119,6 +124,8 @@ class QuestsMixin:
 
     def _quest_claim_state(self, s, cid) -> str:
         """"claimed", "open", or "gone" when a new day replaced it."""
+        if cid.startswith(TRAIL_ID):
+            return "claimed" if self._trail_claimed(s, int(cid[len(TRAIL_ID):])) else "open"
         daily = s["data"].get("dailyQuests") or {}
         if cid == f"{daily.get('dayUTC')}:{BONUS}":
             return "open" if daily.get("bonusClaimedAt") is None else "claimed"
@@ -134,14 +141,15 @@ class QuestsMixin:
         if self._quest_pending:
             cid, gives, sent = self._quest_pending
             state = self._quest_claim_state(s, cid)
+            label = "winter trail reward" if cid.startswith(TRAIL_ID) else "daily quest reward"
             if state == "claimed":
-                self._log(f"daily quest reward: {gives}")
+                self._log(f"{label}: {gives}")
             elif state == "open":
                 rejected = any(r["t"] >= sent and self._quest_command(cid) == (r.get("command") or {})
                                for r in list(getattr(self.client, "rejection_log", []) or []))
                 if not rejected and now - sent < CLAIM_CONFIRM_S:
                     return False
-                self._log(f"daily quest reward: {gives} {'was rejected' if rejected else 'was not confirmed'}, "
+                self._log(f"{label}: {gives} {'was rejected' if rejected else 'was not confirmed'}, "
                           "trying again in an hour")
                 self._quest_retry_at[cid] = now + QUEST_RETRY_S
             self._quest_pending = None
@@ -149,14 +157,17 @@ class QuestsMixin:
         if not claims:
             return False
         cid, reward = claims[0]
-        what = reward.get("toolId") or reward.get("eggId") or reward.get("decorId") or reward.get("speciesId")
-        gives = f"{int(reward.get('amount') or reward.get('quantity') or 0):,} {what or reward.get('kind')}"
+        what = reward.get("toolId") or reward.get("eggId") or reward.get("decorId") or reward.get("speciesId") \
+            or reward.get("cosmeticId") or reward.get("cosmeticFilename")
+        gives = f"{int(reward.get('amount') or reward.get('quantity') or 1):,} {what or reward.get('kind')}"
         self._quest_pending = (cid, gives + (" (bonus)" if cid.endswith(BONUS) else ""), now)
         await self.client.send_command(self._quest_command(cid))
         return True
 
     @staticmethod
     def _quest_command(cid) -> dict:
+        if cid.startswith(TRAIL_ID):
+            return {"type": "ClaimSeasonReward", "seasonIndex": SEASON_INDEX, "stepIndex": int(cid[len(TRAIL_ID):])}
         if cid.endswith(f":{BONUS}"):
             return {"type": "ClaimDailyQuestBonus"}
         return {"type": "ClaimDailyQuestReward", "instanceId": cid}
