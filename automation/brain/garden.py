@@ -15,6 +15,9 @@ WEATHER_WANTED = ("Frozen", "Thunderstruck", "Dawnlit", "Ambershine")
 # earn more: pets stamp growing crops too, so the next crop has the same odds.
 PLAIN_WANTED = ("Frozen", "Thunderstruck")
 PLAIN_WAIT_MIN_GROW_S = 4 * 3600
+# A Starweaver's crop sells for 13 times a Sunflower's, so each seed held takes
+# over a plain Sunflower's tile. No other money crop is ever dug up to upgrade.
+SWAP_IN, SWAP_OUT = "Starweaver", "Sunflower"
 
 
 class GardenMixin:
@@ -366,6 +369,28 @@ class GardenMixin:
             out.append(tile)
         return out
 
+    def _sunflower_to_swap(self, s) -> List[int]:
+        """The least valuable plain Sunflower, when a Starweaver seed is held
+        and is what the freed tile would get. One at a time."""
+        # A tile is already free, or it would go to something else first.
+        if self._empty_tiles(s) or self._choose_planting(s) != ("seed", SWAP_IN):
+            return []
+        rings = self._binder_rings(s)  # these tiles are replanted for charging
+        total, plain = 0, []
+        for tile_id, obj in s["garden"].items():
+            if (obj or {}).get("objectType") != "plant" or obj.get("species") != SWAP_OUT:
+                continue
+            total += 1
+            slots = [x for x in obj.get("slots") or [] if x]
+            if int(tile_id) in rings or any(x.get("locked") or x.get("preserved")
+                                            or eco.has_growth_mutation(x.get("mutations")) for x in slots):
+                continue
+            value = sum(eco.crop_value(x.get("species"), x.get("size", 50), x.get("mutations")) for x in slots)
+            plain.append((value, int(tile_id)))
+        # The Journal and hungry pets still need a few.
+        need = 1 + self.food_tiles_per_pet * sum(f == SWAP_OUT for f in self._food_plan(s).values())
+        return [min(plain)[1]] if plain and total > need else []
+
     def _upgrade_candidates(self, s) -> List[int]:
         ring = self._ring_dig_candidates(s)
         if ring:
@@ -381,6 +406,9 @@ class GardenMixin:
         spare_seeds = seeds[best] - len(self._empty_tiles(s))
         if spare_seeds <= 0:
             return []
+        swap = self._sunflower_to_swap(s)
+        if swap:
+            return swap
         food = set(self._food_plan(s).values())
         out = []
         for tile_id, obj in s["garden"].items():
