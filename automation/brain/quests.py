@@ -2,9 +2,10 @@
 
 The game gives three quests a day (easy, medium, hard) and a bonus once all
 three are finished. A finished quest shows completedAt, a claimed one also
-claimedAt. New quests replace the old ones at midnight UTC, and rewards that
-were not claimed by then are gone. The bot doesn't play for quests: it only
-collects those its normal play finishes.
+claimedAt. New quests replace the old ones at midnight UTC, and rewards
+that were not claimed by then are gone. Normal play finishes most quests. The
+only ones the bot works towards are "buy seeds" and "buy eggs", when that costs
+next to nothing compared to the reward.
 """
 
 from .common import *  # noqa: F401,F403
@@ -12,6 +13,27 @@ from .milestones import CLAIM_CONFIRM_S, CLAIM_FREE_SLOTS, STACK_MAX
 
 BONUS = "bonus"
 QUEST_RETRY_S = 3600  # after a rejection or an unconfirmed claim
+QUEST_COST_SHARE = 0.1  # of a coin reward: the most a buying quest may cost in all
+QUEST_COST_OTHER = 20_000_000  # the same for dust and item rewards
+# Quests say "Mythical", the client's tables "Mythic".
+RARITIES = {"Common": 0, "Uncommon": 1, "Rare": 2, "Legendary": 3, "Mythic": 4, "Mythical": 4, "Divine": 5,
+            "Celestial": 6}
+# Our egg table has no rarity (client build 2540).
+EGG_RARITY = {
+    "CommonEgg": "Common",
+    "UncommonEgg": "Uncommon",
+    "RareEgg": "Rare",
+    "LegendaryEgg": "Legendary",
+    "SnowEgg": "Legendary",
+    "DawnEgg": "Legendary",
+    "ThunderEgg": "Legendary",
+    "AmberEgg": "Mythic",
+    "HorseEgg": "Legendary",
+    "MythicalEgg": "Mythic",
+    "SpookyEgg": "Mythic",
+    "FrostlightEgg": "Mythic",
+    "WinterEgg": "Legendary",
+}
 
 
 class QuestsMixin:
@@ -43,6 +65,57 @@ class QuestsMixin:
         if quests and daily.get("bonusClaimedAt") is None and all(q.get("completedAt") is not None for q in quests):
             open_.append((f"{daily.get('dayUTC')}:{BONUS}", daily.get("bonusReward") or {}))
         return [(cid, reward) for cid, reward in open_ if self._quest_reward_fits(s, reward)]
+
+    def _add_quest_buys(self, s, wanted, held, coins):
+        """Adds what today's "buy seeds" and "buy eggs" quests still need to a
+        shopping list, cheapest first, even if we have plenty: 12 seeds for
+        2M can pay 800M. Only tops up stacks we already hold (`held`)."""
+        for q in (s["data"].get("dailyQuests") or {}).get("quests") or []:
+            goal, reward = q.get("objective") or {}, q.get("reward") or {}
+            target, floor = int(goal.get("target") or 0), RARITIES.get(goal.get("minRarity") or "Common")
+            if goal.get("kind") not in ("buySeeds", "buyEggs") or target <= 0 or floor is None \
+                    or q.get("completedAt") is not None:
+                continue
+            if goal["kind"] == "buySeeds":
+                kind, table, field, price_field = "Seed", eco.CROPS, "species", "seedPrice"
+                rarity = {k: v.get("rarity") for k, v in table.items()}
+            else:
+                kind, table, field, price_field, rarity = "Egg", eco.EGGS, "eggId", "price", EGG_RARITY
+            only = goal.get("speciesId") or goal.get("eggId")
+            counts = {k for k in table if (k == only if only else RARITIES.get(rarity.get(k), -1) >= floor)}
+            left = target - int(q.get("progress") or 0) - sum(
+                n for items in wanted.values() for i, n in items if i.get("itemType") == kind and i.get(field) in counts)
+            budget = reward.get("amount", 0) * QUEST_COST_SHARE if reward.get("kind") == "coins" else QUEST_COST_OTHER
+            offers = []
+            for shop_key in self._shop_keys():
+                shop, mine = s["shops"].get(shop_key) or {}, s["purchases"].get(shop_key) or {}
+                restock = shop.get("restockId")
+                if not restock or self.STALL_FOR.get(shop_key) not in eco.STALLS \
+                        or (shop_key, restock) in self._bought_restocks:
+                    continue
+                bought = (mine.get("purchases") or {}) if mine.get("restockId") == restock else {}
+                for entry in shop.get("inventory") or []:
+                    key = (entry or {}).get(field)
+                    if key not in counts or entry.get("itemType") != kind or key not in held or key in s["locked"] \
+                            or (shop_key, key) in self._unbuyable or table[key].get("webUnavailable"):
+                        continue
+                    listed = sum(n for i, n in wanted.get(shop_key, []) if i.get(field) == key)
+                    stock = int(entry.get("initialStock", 0)) - int(bought.get(key, 0)) - listed
+                    price = table[key].get(price_field) or 0
+                    if stock > 0 and 0 < price <= budget / target:
+                        offers.append((price, shop_key, key, stock, entry))
+            for price, shop_key, key, stock, entry in sorted(offers, key=lambda o: o[:3]):
+                n = min(left, stock, max(0, int((coins - self.min_coins) // price)))
+                if n <= 0:
+                    continue
+                left, coins = left - n, coins - price * n
+                items = wanted.setdefault(shop_key, [])
+                for i, (item, count) in enumerate(items):
+                    if item.get(field) == key:
+                        items[i] = (item, count + n)
+                        break
+                else:
+                    items.append(({k: v for k, v in entry.items() if k != "initialStock"}, n))
 
     def _quest_claim_state(self, s, cid) -> str:
         """"claimed", "open", or "gone" when a new day replaced it."""
