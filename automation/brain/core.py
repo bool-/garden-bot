@@ -11,6 +11,7 @@ from .journal import JournalMixin
 from .milestones import MilestonesMixin
 from .pets import PetsMixin
 from .quests import QuestsMixin
+from .rolls import RollsMixin
 from .selling import SellingMixin
 from .shopping import ShoppingMixin
 from .storage import StorageMixin
@@ -20,7 +21,7 @@ from .toolbox import ToolboxMixin
 
 
 class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin,
-            ThunderchargeMixin, HatchTeamMixin, MilestonesMixin, ToolboxMixin, QuestsMixin):
+            ThunderchargeMixin, HatchTeamMixin, MilestonesMixin, ToolboxMixin, QuestsMixin, RollsMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -65,6 +66,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._silo_off_until = 0.0  # a stack would not come out: plant from the bag only
         self._bag_full_logged_at = 0.0
         self._stamped_since = {}  # (tile, slotIndex, endTime) -> when we first saw it ripe and stamped
+        self._roll_times = collections.deque()  # when fast crops were harvested to roll again
         self._topping_up = set()  # pet ids being fed back to a full bar
 
     # ------------------------------------------------------------- settings
@@ -340,7 +342,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                                for o in s["garden"].values())
         done = not self._journal_wanted_species(s) and not unlogged_eggs and not growing_unlogged \
             and not self._journal_targets(s) and not self._variant_hunt_species(s, any_focus=True) \
-            and not self._patch_hunt(s, any_focus=True) \
+            and not self._patch_hunt(s, any_focus=True) and not self._variant_rolls(s, any_focus=True) \
             and not any(self._ring_needs(s, t) for t in set(self._binder_rings(s, any_focus=True).values()))
         if done and not self._journal_done:
             self._log("journal: nothing left the bot can log, switching to profit")

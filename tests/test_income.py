@@ -82,7 +82,7 @@ class IncomeTest(Base):
     def test_plain_wait_skips_cheap_fast_and_journal_crops(self):
         fast = plant("Sunflower")
         fast["slots"][0].update(startTime=1, endTime=HOUR)
-        s = self.plain_snap({"3": plant("Corn"), "4": fast})
+        s = self.plain_snap({"3": plant("Pear"), "4": fast})
         s["now"] = HOUR
         self.assertEqual(self.harvested(s), [3, 4])
         s = self.plain_snap({"3": plant("Sunflower", "Wet")}, logged=[v for v in UNCHARGED if v != "Wet"])

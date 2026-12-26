@@ -89,6 +89,28 @@ class PetsMixin:
     def _inventory_pets(self, s) -> List[dict]:
         return [i for i in s["items"] if i.get("itemType") == "Pet" and i.get("id") not in s["locked"]]
 
+    def _amber_pet(self, s) -> Optional[dict]:
+        """The best pet we hold that turns crops Ambershine, while a crop is
+        still missing Ambercharged (which only grows out of Ambershine)."""
+        if not (self.journal_first_active and self._journal_active(s)):
+            return None
+        produce = self._journal(s).get("produce") or {}
+        if all("Ambercharged" in self._logged_crop_variants(s, sp) for sp in produce):
+            return None
+        pets = [p for p in list(s["pets"]) + self._inventory_pets(s) if p and p.get("id") not in s["locked"]
+                and "AmberlitGranter" in (p.get("abilities") or [])]
+        return max(pets, key=eco.pet_score) if pets else None
+
+    def _amber_pet_wanted(self, s) -> Optional[dict]:
+        """That pet, once a Moonbinder has crops next to it to charge. It never
+        takes the only slot we may change."""
+        if self.rainbow_team or sum(1 for p in s["pets"] if p and p.get("id") not in s["locked"]) < 2:
+            return None
+        ring = [t for t, v in self._binder_rings(s).items() if v == "Ambercharged"]
+        if not ring or not (self._ring_needs(s, "Ambercharged") or any(self._ring_species_wanted(s, t) for t in ring)):
+            return None
+        return self._amber_pet(s)
+
     def _team_plan(self, s) -> Tuple[List[dict], List[dict]]:
         """(bag pets the team step will field, team pets they replace), best
         swap first. The one place that decides team swaps: improve_team_step
@@ -120,7 +142,11 @@ class PetsMixin:
             # (only stamps that can still land on a crop count).
             counts = self._missing_variant_counts(s, landable=True)
             locked_active = [p for p in s["pets"] if p and p.get("id") in s["locked"]] + rainbow
-            want = self._journal_team(active + bag, counts, len(active), {p["id"] for p in active}, locked_active)
+            amber = self._amber_pet_wanted(s)
+            first = [amber] if amber else []
+            pool = [p for p in active + bag if p not in first]
+            want = first + self._journal_team(pool, counts, len(active) - len(first), {p["id"] for p in active},
+                                              locked_active + first)
             want_ids = {p["id"] for p in want}
             bag_ids = {p["id"] for p in bag}
             incoming = [p for p in want if p["id"] in bag_ids]
@@ -200,6 +226,9 @@ class PetsMixin:
             for p in self._inventory_pets(s):
                 if p["id"] not in out and self._pet_new(s, p):
                     out[p["id"]] = "Not in the Journal yet"
+        amber = self._amber_pet(s)
+        if amber and amber["id"] not in {p["id"] for p in s["pets"] if p}:
+            out.setdefault(amber["id"], "Charges crops next to a Moonbinder")
         out.update(self._spare_granters(s, set(out)))
         boosters = self._hatch_booster_ids(s)
         for p in self._inventory_pets(s):

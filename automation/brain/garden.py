@@ -3,6 +3,7 @@
 from .common import *  # noqa: F401,F403
 from .common import _now_ms  # noqa: F401
 from .journal import PATCH_TILES
+from .rolls import FAST_GROWERS
 
 # A plant with no seed in the bag to regrow it isn't dug up for Journal room
 # when a new seed costs this much.
@@ -18,6 +19,10 @@ PLAIN_WAIT_MIN_GROW_S = 4 * 3600
 # A Starweaver's crop sells for 13 times a Sunflower's, so each seed held takes
 # over a plain Sunflower's tile. No other money crop is ever dug up to upgrade.
 SWAP_IN, SWAP_OUT = "Starweaver", "Sunflower"
+# Egg tiles and Gold/Rainbow rolls take over plain Sunflowers too, but always
+# leave this many to pay for the Journal.
+MONEY_TILES_KEPT = 60
+NOT_WORTH_PICKING = 1000  # coins; a multi-harvest crop below this stays on the plant
 
 
 class GardenMixin:
@@ -25,9 +30,11 @@ class GardenMixin:
     def _harvest_targets(self, s, cheap: Optional[bool] = None) -> List[Tuple[int, int, int]]:
         food_species = set(self._food_plan(s).values())
         hold = self._has_granters(s)
-        hunt = {sp for sp in self._variant_hunt_species(s) if self._stamp_wanted(s, sp)} if hold else set()
+        hunted = self._variant_hunt_species(s)
+        hunt = {sp for sp in hunted if self._stamp_wanted(s, sp)} if hold else set()
         rings = self._binder_rings(s)
-        held = self._weather_holds(s) | self._plain_holds(s) | self._last_plant_holds(s)
+        rolling, rolls_now = set(self._variant_rolls(s)) & FAST_GROWERS, self._rolls_allowed()
+        held = self._weather_holds(s) | self._plain_holds(s) | self._last_plant_holds(s) | self._charge_holds(s)
         # One tile per hunted species waits for its missing variants. The rest
         # keep being harvested: a money crop can fill a hundred tiles and still
         # lack a charged variant.
@@ -57,13 +64,27 @@ class GardenMixin:
                 if self._rare_kept(s, sl):
                     continue  # Journal: no seed for it, so it waits for its other variants
                 if sp in hunt and not eco.has_growth_mutation(muts) \
-                        and holder.get(sp, (True, int(tile_id)))[1] == int(tile_id) and self._can_still_log(s, sp, muts):
+                        and holder.get(sp, (True, int(tile_id)))[1] == int(tile_id) and self._can_still_log(s, sp, muts) \
+                        and not self._rolling_slot(s, obj, idx):
                     continue  # Journal: wait for the stamp this species hasn't logged
-                if int(tile_id) in rings and self._ring_species_wanted(s, int(tile_id)):
+                if int(tile_id) in rings and self._ring_species_wanted(s, int(tile_id)) \
+                        and eco.can_gain(muts, rings[int(tile_id)]):
                     continue  # Journal: next to a binder, waiting for its lunar weather
                 value = eco.crop_value(sp, sl.get("size", 50), muts)
-                if cheap is not None and (value < self.cheap_crop_value) != cheap:
+                # Rolling for Gold/Rainbow never goes before a money crop.
+                roll = (sp in rolling or self._rolling_slot(s, obj, idx)) and not eco.has_growth_mutation(muts)
+                # A crop that got in the way of the Journal still has to go.
+                spoiled = (sp in hunted and not self._can_still_log(s, sp, muts)) or (
+                    int(tile_id) in rings and not eco.can_gain(muts, rings[int(tile_id)]))
+                if value < NOT_WORTH_PICKING and eco.is_multi_harvest(sp) and not (roll or spoiled):
+                    continue  # regrows within minutes: picking it would never end
+                low = roll or value < self.cheap_crop_value
+                if cheap is not None and low != cheap:
                     continue
+                if roll:
+                    if rolls_now <= 0:
+                        continue
+                    rolls_now -= 1
                 out.append((int(tile_id), idx, value))
         return out
 
@@ -161,6 +182,7 @@ class GardenMixin:
         if free <= 0:
             return await self.sell_if_needed(s, force=True)
         slot_index = self.gs.get_user_slot_index()
+        rolling = {sp for sp in FAST_GROWERS if self._rolls_left(s, sp)}
         done = 0
         # Most valuable first, then walk nearest-first through the rest.
         targets.sort(key=lambda t: -t[2])
@@ -175,6 +197,8 @@ class GardenMixin:
             if not await self._harvest_slot(s, tile, idx):
                 break
             done += 1
+            if ((s["garden"].get(str(tile)) or {}).get("species")) in rolling:
+                self._roll_times.append(time.time())
             await asyncio.sleep(random.uniform(0.2, 0.8))
         if done:
             self._log(f"harvested {done} crop(s)")
@@ -238,6 +262,10 @@ class GardenMixin:
         for sp in self._patch_hunt(s):
             if self._patch_tiles(s, sp) < PATCH_TILES:
                 return ("seed", sp)
+        # Journal: extra tiles that roll for a natural Gold or Rainbow.
+        roll = self._roll_choice(s)
+        if roll:
+            return ("seed", roll)
         if len(self._egg_tiles(s)) < self.effective_egg_tiles:
             egg = self._choose_egg(s)
             if egg:
@@ -328,6 +356,8 @@ class GardenMixin:
             # up the seedling it just planted, over and over.
             held = planted.get(sp, 0) - self._patch_tiles(s, sp)
             keep[sp] = PATCH_TILES + (sp in hunt) + held
+        for sp, tiles in self._variant_rolls(s).items():
+            keep[sp] = keep.get(sp, 0) + tiles
         for food, n in food_need.items():
             keep[food] = max(keep.get(food, 0), n)
         rings = self._binder_rings(s)
@@ -367,11 +397,18 @@ class GardenMixin:
         return out
 
     def _sunflower_to_swap(self, s) -> List[int]:
-        """The least valuable plain Sunflower, when a Starweaver seed is held
-        and is what the freed tile would get. One at a time."""
-        # A tile is already free, or it would go to something else first.
-        if self._empty_tiles(s) or self._choose_planting(s) != ("seed", SWAP_IN):
+        """The plain Sunflower that loses the least, when the freed tile would get a
+        Starweaver, a Journal egg or a Gold/Rainbow roll. One at a time."""
+        if self._empty_tiles(s):
             return []
+        # The Journal and hungry pets still need a few.
+        keep = 1 + self.food_tiles_per_pet * sum(f == SWAP_OUT for f in self._food_plan(s).values())
+        choice = self._choose_planting(s)
+        if choice != ("seed", SWAP_IN):
+            if not choice or not self.journal_first_active or not (
+                    choice[0] == "egg" or (choice[1] == self._roll_choice(s) and not self._rolls_finishing(s))):
+                return []
+            keep = max(keep, MONEY_TILES_KEPT)
         rings = self._binder_rings(s)  # these tiles are replanted for charging
         total, plain = 0, []
         for tile_id, obj in s["garden"].items():
@@ -383,10 +420,11 @@ class GardenMixin:
                                             or eco.has_growth_mutation(x.get("mutations")) for x in slots):
                 continue
             value = sum(eco.crop_value(x.get("species"), x.get("size", 50), x.get("mutations")) for x in slots)
-            plain.append((value, int(tile_id)))
-        # The Journal and hungry pets still need a few.
-        need = 1 + self.food_tiles_per_pet * sum(f == SWAP_OUT for f in self._food_plan(s).values())
-        return [min(plain)[1]] if plain and total > need else []
+            # A ripe crop is picked first, so only half-grown ones are lost.
+            lost = sum(1 - (x["endTime"] - s["now"]) / max(1, x["endTime"] - (x.get("startTime") or s["now"]))
+                       for x in slots if x.get("endTime", 0) > s["now"])
+            plain.append((round(max(0, lost), 2), value, int(tile_id)))
+        return [min(plain)[2]] if plain and total > keep else []
 
     def _irreplaceable_plants(self, s) -> set:
         """Tiles with plants the Journal still needs and no seed left to
@@ -415,6 +453,9 @@ class GardenMixin:
         room = self._journal_room_candidates(s)
         if room:
             return room
+        swap = self._sunflower_to_swap(s)
+        if swap:
+            return swap
         seeds = self._usable_seeds(s)
         if not seeds:
             return []
@@ -423,9 +464,7 @@ class GardenMixin:
         spare_seeds = seeds[best] - len(self._empty_tiles(s))
         if spare_seeds <= 0:
             return []
-        swap = self._sunflower_to_swap(s)
-        if swap:
-            return swap
+        rolls = self._variant_rolls(s)
         food = set(self._food_plan(s).values())
         last = self._irreplaceable_plants(s)
         out = []
@@ -436,7 +475,7 @@ class GardenMixin:
             if sp in food or sp == best or eco.base_price(sp) >= self.hold_min_base:
                 continue
             if sp in self._journal_wanted_species(s) or sp in self._variant_hunt_species(s) \
-                    or sp in self._patch_hunt(s) or self._holds_rare(s, obj):
+                    or sp in self._patch_hunt(s) or sp in rolls or self._holds_rare(s, obj):
                 continue  # let it ripen and get logged first
             if int(tile_id) in last:
                 continue

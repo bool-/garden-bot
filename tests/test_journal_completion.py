@@ -175,8 +175,8 @@ class JournalCompletionTest(unittest.TestCase):
         self.assertTrue(self.brain._journal_room_candidates(s))  # and makes room for Corn
 
     def test_the_held_tile_is_one_that_can_still_log(self):
-        s = self.snap({"Corn": [v for v in ALL if v != "Thundercharged"]}, seeds=["Corn", "Sunflower"],
-                      garden={"3": plant("Corn", "Frozen"), "4": plant("Corn"), "5": plant("Corn")})
+        s = self.snap({"Pear": [v for v in ALL if v != "Thundercharged"]}, seeds=["Pear", "Sunflower"],
+                      garden={"3": plant("Pear", "Frozen"), "4": plant("Pear"), "5": plant("Pear")})
         self.assertEqual(sorted(t for t, _, _ in self.brain._harvest_targets(s)), [3, 5])
 
     def dig(self, *plants, items=()):
