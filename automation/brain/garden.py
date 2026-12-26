@@ -331,10 +331,8 @@ class GardenMixin:
         for food, n in food_need.items():
             keep[food] = max(keep.get(food, 0), n)
         rings = self._binder_rings(s)
-        # No seed left to regrow it: spare one plant of a species that can still
-        # log something.
-        goal, held_seeds = self._variant_goal(s), self._usable_seeds(s)
-        spared = set()
+        held_seeds = self._usable_seeds(s)
+        last = self._irreplaceable_plants(s)
         priced = []
         extra: Dict[str, List[Tuple[int, int]]] = {}  # tiles of the species in keep
         for tile_id, obj in s["garden"].items():
@@ -345,8 +343,7 @@ class GardenMixin:
             sp = obj.get("species")
             if sp not in held_seeds and (eco.CROPS.get(sp) or {}).get("seedPrice", 0) >= COSTLY_SEED_PRICE:
                 continue
-            if sp not in keep and sp not in held_seeds and sp not in spared and goal - self._logged_crop_variants(s, sp):
-                spared.add(sp)
+            if int(tile_id) in last:
                 continue
             slots = [x for x in obj.get("slots") or [] if x]
             if any(x.get("locked") or eco.has_growth_mutation(x.get("mutations")) for x in slots):
@@ -391,6 +388,26 @@ class GardenMixin:
         need = 1 + self.food_tiles_per_pet * sum(f == SWAP_OUT for f in self._food_plan(s).values())
         return [min(plain)[1]] if plain and total > need else []
 
+    def _irreplaceable_plants(self, s) -> set:
+        """Tiles with plants the Journal still needs and no seed left to
+        replace: one per species with an entry missing, and every patch still
+        rolling for its rare form. The seeds alone don't show this: the last
+        Holly seed is gone the moment it is planted."""
+        if not (self.journal_first_active and self._journal_active(s)):
+            return set()
+        held, goal = self._usable_seeds(s), self._variant_goal(s)
+        produce = self._journal(s).get("produce") or {}
+        patches, seen, out = set(self._rare_patches_missing(s)), set(), set()
+        for tile_id, obj in s["garden"].items():
+            sp = (obj or {}).get("species")
+            if (obj or {}).get("objectType") != "plant" or sp in held:
+                continue
+            missing = sp not in produce or goal - self._logged_crop_variants(s, sp)
+            if sp in patches or (missing and sp not in seen):
+                seen.add(sp)
+                out.add(int(tile_id))
+        return out
+
     def _upgrade_candidates(self, s) -> List[int]:
         ring = self._ring_dig_candidates(s)
         if ring:
@@ -410,6 +427,7 @@ class GardenMixin:
         if swap:
             return swap
         food = set(self._food_plan(s).values())
+        last = self._irreplaceable_plants(s)
         out = []
         for tile_id, obj in s["garden"].items():
             if (obj or {}).get("objectType") != "plant":
@@ -420,6 +438,8 @@ class GardenMixin:
             if sp in self._journal_wanted_species(s) or sp in self._variant_hunt_species(s) \
                     or sp in self._patch_hunt(s) or self._holds_rare(s, obj):
                 continue  # let it ripen and get logged first
+            if int(tile_id) in last:
+                continue
             if eco.planting_score(sp) * self.upgrade_factor > best_score:
                 continue
             slots = [x for x in obj.get("slots") or [] if x]

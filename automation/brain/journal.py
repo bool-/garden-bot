@@ -185,8 +185,13 @@ class JournalMixin:
                 hunt.add(sp)
             elif missing:
                 charged_only.append((sp, self._variant_rank(s, sp)))
-        # What already grows keeps its tile; then the hardest variants.
         growing = {(o or {}).get("species") for o in s["garden"].values()}
+        # Planted with the last seed (Holly): its crops wait for weather and
+        # stamps too. A money crop without seeds keeps earning instead.
+        for sp in growing & set(produce) & set(eco.CROPS) - set(self._usable_seeds(s)):
+            if eco.base_price(sp) < self.hold_min_base and goal - self._logged_crop_variants(s, sp) - CHARGED_VARIANTS:
+                hunt.add(sp)
+        # What already grows keeps its tile; then the hardest variants.
         charged_only.sort(key=lambda c: (c[0] not in growing, not eco.leaving_soon(c[0], s["now"]), c[1], c[0]))
         return hunt | {sp for sp, _ in charged_only[:CHARGED_ONLY_TILES]}
 
