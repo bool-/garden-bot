@@ -66,7 +66,9 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._moved_at = {}  # (destination, item key) -> time a stack was sent there
         self._silo_off_until = 0.0  # a stack would not come out: plant from the bag only
         self._bag_full_logged_at = 0.0
-        self._stamped_since = {}  # (tile, slotIndex, endTime) -> when we first saw it ripe and stamped
+        # (tile, slotIndex, endTime) -> when we first saw it ripe and stamped
+        self._stamped_since = self._load_stamped_since()
+        self._stamped_saved = dict(self._stamped_since)
         self._roll_times = collections.deque()  # when fast crops were harvested to roll again
         self._topping_up = set()  # pet ids being fed back to a full bar
 
@@ -470,6 +472,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
             except Exception as e:
                 print(f"[brain] bench plan failed: {e!r}")
             self.last_plan = plan
+        self._save_stamped_since()
         names = {"care_for_pets": "feeding pets", "improve_team_step": "improving team",
                  "shop_if_restocked": "shopping", "sell_if_needed": "selling",
                  "sell_pets_step": "selling pets", "hatch_step": "hatching eggs", "finish_hatch_errand": "restoring the team",
