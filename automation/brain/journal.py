@@ -427,7 +427,7 @@ class JournalMixin:
         it into: a binder on its ring, or the ThunderWolf anywhere."""
         out = {eco.CHARGED_FROM[v]: v for v in set(self._binder_rings(s).values())}
         wolf = self._thunder_pet(s)
-        if self.journal_first_active and wolf and float(wolf[0].get("hunger") or 0) > 0:
+        if self.journal_first_active and wolf and self._wolf_ready(s, wolf[0]):
             out["Thunderstruck"] = "Thundercharged"
         return out
 
