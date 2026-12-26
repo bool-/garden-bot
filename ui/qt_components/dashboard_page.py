@@ -22,6 +22,7 @@ from .model import (
     next_meal,
     pet_name,
     stamp_of,
+    stamped_note,
 )
 from .theme import Carbon as C, body_font, duration, full_number, heading_font, label_font, mono_font, short_number, spaced
 from .widgets import (
@@ -287,7 +288,7 @@ class DashboardPage(QWidget):
         if stamped:
             kinds = " and ".join(sorted(names)) or "Gold"
             items.append(("info", f"{stamped} crop{'s' if stamped != 1 else ''} stamped {kinds}",
-                          f"Harvest and sell queued, about {short_number(stamped_value)}", "next"))
+                          *stamped_note(snap.plan, stamped_value)))
         if rejected:
             items.append(("warn", f"{full_number(rejected)} command{'s' if rejected != 1 else ''} rejected",
                           "The server refused some actions; see Activity for what and why", ""))
