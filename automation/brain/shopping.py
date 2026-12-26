@@ -7,6 +7,7 @@ from .common import _now_ms  # noqa: F401
 
 
 BIG_SEED_PRICE = 1_000_000_000  # seeds this expensive wait while saving up
+EARNS_WHILE_SAVING = {"Starweaver"}  # ... except these: each pays its price back within days
 SAVINGS_CUSHION = 1.05  # small purchases must not leave us just short of the goal
 
 
@@ -151,7 +152,11 @@ class ShoppingMixin:
                     left = min(left, 1)
                     coins, set_aside = coins + set_aside, 0
                 elif kind == "Seed" and price >= BIG_SEED_PRICE and floor:
-                    left = min(left, max(0, int((coins - floor) // price)))
+                    keep = floor
+                    if key in EARNS_WHILE_SAVING:
+                        # Once the goal's price is banked it stays banked.
+                        keep = goal_price if coins >= goal_price else 0
+                    left = min(left, max(0, int((coins - keep) // price)))
                     if left <= 0:
                         continue
                 if price:
