@@ -10,6 +10,7 @@ from .hatchteam import HatchTeamMixin
 from .journal import JournalMixin
 from .milestones import MilestonesMixin
 from .pets import PetsMixin
+from .quests import QuestsMixin
 from .selling import SellingMixin
 from .shopping import ShoppingMixin
 from .storage import StorageMixin
@@ -19,7 +20,7 @@ from .toolbox import ToolboxMixin
 
 
 class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, JournalMixin, StorageMixin, BindersMixin,
-            ThunderchargeMixin, HatchTeamMixin, MilestonesMixin, ToolboxMixin):
+            ThunderchargeMixin, HatchTeamMixin, MilestonesMixin, ToolboxMixin, QuestsMixin):
     def __init__(self, client, game_state, cfg: Dict[str, Any]):
         self.client = client
         self.gs = game_state
@@ -50,6 +51,8 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._hatch_boost_off_until = 0.0
         self._claim_pending = None  # (species, milestone, reward, time sent)
         self._claim_off_until = 0.0
+        self._quest_pending = None  # (claim id, what it gives, time sent)
+        self._quest_retry_at = {}  # claim id -> earliest next try
         self._thunder_last_at = 0.0
         self._thunder_next_at = 0.0
         self._thunder_since = 0.0  # when the wolf joined the team to cool down; 0 = it didn't
@@ -472,10 +475,12 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "journal_step": "logging journal", "camera_step": "getting the Camera",
                  "hutch_step": "filling the hutch", "silo_step": "storing seeds", "shack_step": "storing tools",
                  "potion_step": "using journal potions", "milestone_step": "claiming journal rewards", "thundercharge_step": "thundercharging crops",
+                 "quest_step": "claiming daily quests",
                  "cleanse_step": "cleansing crops", "capsule_step": "opening capsules"}
         if await self._handle_requests(s):
             return True
         steps = [self.finish_hatch_errand, self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.milestone_step,
+                 self.quest_step,
                  self.thundercharge_step,
                  self.potion_step, self.cleanse_step, self.capsule_step,
                  self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step, self.shack_step,
