@@ -4,8 +4,8 @@ The game gives three quests a day (easy, medium, hard) and a bonus once all
 three are finished. A finished quest shows completedAt, a claimed one also
 claimedAt. New quests replace the old ones at midnight UTC, and rewards
 that were not claimed by then are gone. Normal play finishes most quests. The
-only ones the bot works towards are "buy seeds" and "buy eggs", when that costs
-next to nothing compared to the reward.
+only ones the bot works towards are "buy seeds", "buy eggs" and "buy decor", when
+that costs next to nothing compared to the reward.
 """
 
 from .common import *  # noqa: F401,F403
@@ -35,6 +35,13 @@ EGG_RARITY = {
     "SpookyEgg": "Mythic",
     "FrostlightEgg": "Mythic",
     "WinterEgg": "Legendary",
+}
+# The decor shop's cheap pieces that count for "Uncommon or better" (client
+# build 2540). The bot has no use for decor, so it only ever buys these.
+QUEST_DECOR = {
+    "StoneBench": {"rarity": "Uncommon", "price": 1_000_000},
+    "StoneArch": {"rarity": "Uncommon", "price": 4_000_000},
+    "StoneBridge": {"rarity": "Uncommon", "price": 5_000_000},
 }
 
 
@@ -72,27 +79,35 @@ class QuestsMixin:
         return [(cid, reward) for cid, reward in open_ if self._quest_reward_fits(s, reward)]
 
     def _add_quest_buys(self, s, wanted, held, coins):
-        """Adds what today's "buy seeds" and "buy eggs" quests still need to a
-        shopping list, cheapest first, even if we have plenty: 12 seeds for
-        2M can pay 800M. Only tops up stacks we already hold (`held`)."""
+        """Adds what today's "buy seeds", "buy eggs" and "buy decor" quests
+        still need to a shopping list, cheapest first, even if we have plenty:
+        12 seeds for 2M can pay 800M. Seeds and eggs only top up stacks we
+        already hold (`held`); decor may open a stack while the bag has room."""
         for q in (s["data"].get("dailyQuests") or {}).get("quests") or []:
             goal, reward = q.get("objective") or {}, q.get("reward") or {}
             target, floor = int(goal.get("target") or 0), RARITIES.get(goal.get("minRarity") or "Common")
-            if goal.get("kind") not in ("buySeeds", "buyEggs") or target <= 0 or floor is None \
+            if goal.get("kind") not in ("buySeeds", "buyEggs", "buyDecor") or target <= 0 or floor is None \
                     or q.get("completedAt") is not None:
                 continue
             if goal["kind"] == "buySeeds":
                 kind, table, field, price_field = "Seed", eco.CROPS, "species", "seedPrice"
                 rarity = {k: v.get("rarity") for k, v in table.items()}
+            elif goal["kind"] == "buyDecor":
+                kind, table, field, price_field = "Decor", QUEST_DECOR, "decorId", "price"
+                rarity = {k: v["rarity"] for k, v in table.items()}
             else:
                 kind, table, field, price_field, rarity = "Egg", eco.EGGS, "eggId", "price", EGG_RARITY
-            only = goal.get("speciesId") or goal.get("eggId")
+            only = goal.get("speciesId") or goal.get("eggId") or goal.get("decorId")
             counts = {k for k in table if (k == only if only else RARITIES.get(rarity.get(k), -1) >= floor)}
             left = target - int(q.get("progress") or 0) - sum(
                 n for items in wanted.values() for i, n in items if i.get("itemType") == kind and i.get(field) in counts)
             budget = reward.get("amount", 0) * QUEST_COST_SHARE if reward.get("kind") == "coins" else QUEST_COST_OTHER
+            # Stacks this list opens already count against the room for decor.
+            opened = {i.get("species") or i.get("eggId") or i.get("toolId") or i.get("decorId")
+                      for items in wanted.values() for i, _ in items} - set(held)
+            room = INVENTORY_CAPACITY - self._bag_used(s) - CLAIM_FREE_SLOTS - len(opened) if kind == "Decor" else 0
             offers = []
-            for shop_key in self._shop_keys():
+            for shop_key in (["decor"] if kind == "Decor" else self._shop_keys()):
                 shop, mine = s["shops"].get(shop_key) or {}, s["purchases"].get(shop_key) or {}
                 restock = shop.get("restockId")
                 if not restock or self.STALL_FOR.get(shop_key) not in eco.STALLS \
@@ -101,7 +116,8 @@ class QuestsMixin:
                 bought = (mine.get("purchases") or {}) if mine.get("restockId") == restock else {}
                 for entry in shop.get("inventory") or []:
                     key = (entry or {}).get(field)
-                    if key not in counts or entry.get("itemType") != kind or key not in held or key in s["locked"] \
+                    if key not in counts or entry.get("itemType") != kind or key in s["locked"] \
+                            or (key not in held and kind != "Decor") \
                             or (shop_key, key) in self._unbuyable or table[key].get("webUnavailable"):
                         continue
                     listed = sum(n for i, n in wanted.get(shop_key, []) if i.get(field) == key)
@@ -111,8 +127,9 @@ class QuestsMixin:
                         offers.append((price, shop_key, key, stock, entry))
             for price, shop_key, key, stock, entry in sorted(offers, key=lambda o: o[:3]):
                 n = min(left, stock, max(0, int((coins - self.min_coins) // price)))
-                if n <= 0:
+                if n <= 0 or (key not in held and room <= 0):
                     continue
+                room -= key not in held
                 left, coins = left - n, coins - price * n
                 items = wanted.setdefault(shop_key, [])
                 for i, (item, count) in enumerate(items):

@@ -79,6 +79,31 @@ class QuestBuysTest(Base):
         self.assertEqual(self.buys({"Cheap": 5}, {"kind": "plantSeeds", "target": 5}), {})
         self.assertEqual(self.buys({"Cheap": 5}, {"kind": "buySeeds", "target": 5, "minRarity": "Ultra"}), {})
 
+    DECOR = {"kind": "buyDecor", "target": 3, "minRarity": "Uncommon"}
+
+    def decor(self, stock, objective=None, progress=0, bag=0, coins=10 ** 10):
+        s = self.snap({}, coins=coins, shops={"decor": {"restockId": "d1", "inventory": [
+            {"itemType": "Decor", "decorId": k, "initialStock": n} for k, n in stock.items()]}})
+        s["items"] += [{"itemType": "Plant", "id": str(i)} for i in range(bag - self.brain._bag_used(s))]
+        s["data"]["dailyQuests"] = {"quests": [{
+            "instanceId": "d:0", "objective": objective or self.DECOR, "progress": progress, "completedAt": None,
+            "reward": {"kind": "dust", "amount": 800}}]}
+        return {i["decorId"]: n for i, n in self.brain._shopping_list(s).get("decor", [])}
+
+    def test_buys_cheap_decor_only_for_a_decor_quest(self):
+        stock = {"SmallRock": 5, "StoneBench": 2, "StoneArch": 2, "MarbleArch": 1}
+        self.assertEqual(self.decor(stock), {"StoneBench": 2, "StoneArch": 1})
+        self.assertEqual(self.decor(stock, progress=2), {"StoneBench": 1})
+        self.assertEqual(self.decor(stock, objective={"kind": "plantSeeds", "target": 3}), {})
+        self.assertEqual(self.decor({"SmallRock": 5, "MarbleArch": 3}), {})
+        self.assertEqual(self.decor(stock, objective={**self.DECOR, "minRarity": "Rare"}), {})
+
+    def test_decor_never_fills_the_last_bag_slots(self):
+        stock = {"StoneBench": 2, "StoneArch": 2}
+        limit = quests.INVENTORY_CAPACITY - quests.CLAIM_FREE_SLOTS
+        self.assertEqual(self.decor(stock, bag=limit), {})
+        self.assertEqual(self.decor(stock, bag=limit - 1), {"StoneBench": 2})
+
     def test_the_shopping_list_includes_them(self):
         self.buys({"Cheap": 50}, self.MYTHICAL)
         self.s["items"].append({"itemType": "Seed", "species": "Cheap", "quantity": 9000})
