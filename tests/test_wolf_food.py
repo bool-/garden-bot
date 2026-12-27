@@ -77,6 +77,15 @@ class WolfFoodTest(Base):
         s["garden"]["90"]["slots"][0]["size"] = 100  # worth more than a full bar
         self.assertEqual(self.brain._wolf_meals(s, HUNGRY)[0], (91, 0))
 
+    def test_its_food_plants_stay_while_it_is_off_the_team(self):
+        # A plant takes a day to bear and then regrows in 3 h, so digging it up
+        # each time the wolf leaves the team starves it.
+        s = self.struck(plant(MEAL), hutch=[WOLF], seeds={MEAL: 5})
+        self.assertEqual(self.brain._food_plan(s).get("wolf"), MEAL)
+        self.assertNotIn((90, 0), {(t, i) for t, i, _ in self.brain._harvest_targets(s)})
+        done = self.snap({"Corn": ALL, MEAL: ALL}, garden={"90": plant(MEAL)}, hutch=[WOLF], seeds={MEAL: 5})
+        self.assertNotIn("wolf", self.brain._food_plan(done))  # nothing left to charge
+
 
 # Only the new tests run from this class.
 for name in [n for n in dir(Base) if n.startswith("test_")]:
