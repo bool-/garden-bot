@@ -361,9 +361,14 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         """pet id -> crop species we farm for it."""
         seeds = self._usable_seeds(s)
         plan = {}
-        for p in s["pets"]:
-            if not p:
-                continue
+        pets = [p for p in s["pets"] if p]
+        # The ThunderWolf mostly waits in the hutch. Its plants take a day to
+        # bear, so they stay while the Journal still has crops for it to charge.
+        wolf = self._thunder_pet(s) if self.journal_first_active and self._journal_active(s) else None
+        if wolf and wolf[1] != "team" and any(
+                "Thundercharged" not in self._logged_crop_variants(s, sp) for sp in self._journal(s).get("produce") or {}):
+            pets.append(wolf[0])
+        for p in pets:
             food = eco.best_food_species(p.get("petSpecies"), list(seeds))
             if food:
                 plan[p["id"]] = food
