@@ -28,6 +28,7 @@ CHARGED_ONLY_TILES = 16
 # Rare patch forms: tiles per patch species, and how many species at once.
 PATCH_TILES = 3
 PATCH_SPECIES = 4
+TEAM_STAY_BONUS = 1.1  # how much better a pet must be to take a team slot
 # A planted patch shows at once whether it rolled the rare form, so a cheap one
 # is dug up and planted again until RARE_WAITING rare crops wait for variants
 # (RARE_WAITING_MAX when a missing variant fits none of those).
@@ -327,8 +328,9 @@ class JournalMixin:
     def _journal_team(self, candidates: List[dict], counts: Dict[str, int], size: int,
                       current: Optional[set] = None, fixed: Optional[List[dict]] = None) -> List[dict]:
         """Greedy: each pick is the pet adding the most expected new variant
-        stamps per minute; a variant already covered by an earlier pick
-        counts half, so the team spreads across variants."""
+        stamps per minute at its strength now; a variant already covered by an
+        earlier pick counts half, so the team spreads across variants. A pet on
+        the team counts TEAM_STAY_BONUS more, so near ties swap nothing."""
         probs = {n: ((eco.GAME.get("abilities") or {}).get(n) or {}).get("baseProbability") or 0 for n in eco.VARIANT_GRANTERS}
         chosen, covered = [], {}
         for p in fixed or []:  # locked team pets: their stamps already count
@@ -344,8 +346,10 @@ class JournalMixin:
                     v = eco.VARIANT_GRANTERS.get(a)
                     if v:
                         g += probs.get(a, 0) * counts.get(v, 0) * (0.5 ** covered.get(v, 0))
+                g *= eco.pet_strength(p) / 100
+                here = p.get("id") in (current or ())
                 # Ties: keep who is already on the team, then the money score.
-                return g + (1e-6 if p.get("id") in (current or ()) else 0) + eco.pet_score(p) * 1e-12
+                return g * (TEAM_STAY_BONUS if here else 1) + (1e-6 if here else 0) + eco.pet_score(p) * 1e-12
             best = max(pool, key=gain)
             if gain(best) <= 0 and chosen:
                 break

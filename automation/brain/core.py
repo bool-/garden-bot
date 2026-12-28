@@ -56,6 +56,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._quest_pending = None  # (claim id, what it gives, time sent)
         self._crystal_last = None  # (crystals the quests still needed, time) of the last one placed
         self._quest_retry_at = {}  # claim id -> earliest next try
+        self._team_joined = {}  # pet id -> time the team step swapped it in
         self._thunder_last_at = 0.0
         self._thunder_next_at = 0.0
         self._thunder_since = 0.0  # when the wolf joined the team to cool down; 0 = it didn't
