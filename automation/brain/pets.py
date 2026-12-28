@@ -3,6 +3,8 @@
 from .common import *  # noqa: F401,F403
 from .common import _now_ms  # noqa: F401
 
+TEAM_HOLD_S = 3600  # a pet the Journal swapped in keeps its slot this long
+
 
 class PetsMixin:
     # ------------------------------------------------------------------ pets
@@ -151,6 +153,11 @@ class PetsMixin:
             bag_ids = {p["id"] for p in bag}
             incoming = [p for p in want if p["id"] in bag_ids]
             outgoing = sorted((p for p in active if p["id"] not in want_ids), key=eco.pet_score)
+            # What the garden still needs changes with every harvest: a pet that
+            # just came in stays a while, unless a Moonbinder needs its slot.
+            if not any(p["id"] in bag_ids for p in first):
+                outgoing = [p for p in outgoing
+                            if time.time() - self._team_joined.get(p["id"], 0.0) >= TEAM_HOLD_S]
             n = min(len(incoming), len(outgoing))
             return incoming[:n], outgoing[:n]
         # Profit: the best bag pet replaces the worst unpinned team pet while
@@ -175,6 +182,8 @@ class PetsMixin:
             return False
         new, old = incoming[0], outgoing[0]
         await self.client.send_command({"type": "SwapPet", "petSlotId": old["id"], "petInventoryId": new["id"]})
+        self._team_joined = {new["id"]: time.time(), **{k: t for k, t in self._team_joined.items()
+                                                       if k != new["id"] and time.time() - t < TEAM_HOLD_S}}
         mode = " (journal)" if self.journal_first_active and self._journal_active(s) else ""
         self._log(f"team{mode}: swapped in {self._pet_label(new)} for {self._pet_label(old)}")
         await asyncio.sleep(random.uniform(1.0, 2.0))

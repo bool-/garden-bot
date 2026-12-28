@@ -178,6 +178,17 @@ def pet_max_strength(species: str, scale) -> int:
     return int(80 + 20 * (s - 1) / (max_scale - 1))
 
 
+def pet_strength(pet: dict) -> int:
+    """What the pet has now, client formula: it is born 30 under its max and
+    gains those 30 over the species' hoursToMature on the team. Abilities hit
+    in proportion to it."""
+    species = pet.get("petSpecies")
+    born = pet_max_strength(species, pet.get("targetScale")) - 30
+    hours = (PETS.get(species) or {}).get("hoursToMature")
+    grown = float(pet.get("xp") or 0) / 3600 / hours if hours else 1
+    return int(born + 30 * min(1.0, grown))
+
+
 def pet_growth_multiplier(pet: dict) -> int:
     """Gold/Rainbow pets carry GoldGranter/RainbowGranter: their stamp is the
     crop multiplier they hand out."""
