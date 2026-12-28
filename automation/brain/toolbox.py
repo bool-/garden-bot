@@ -53,6 +53,9 @@ class ToolboxMixin:
     def _tools_in_use(self, s) -> set:
         """Tools the shack must not take back right now."""
         busy = {tool for tool, *_ in self._cleanse_targets(s)} | set(self._capsules_wanted(s))
+        crystal = self._quest_crystal(s)
+        if crystal:
+            busy.add(crystal[0])
         # A stack taken out a moment ago is there for a reason.
         return busy | {k for (to, k), t in self._moved_at.items()
                        if to == "inventory" and time.time() - t < FETCH_CONFIRM_S}
