@@ -149,6 +149,9 @@ class EggsMixin:
         eggs = self._usable_eggs(s)
         if not eggs:
             return None
+        quest = self._quest_egg(s, eggs)
+        if quest:
+            return quest
         journal = self._journal_active(s)
         if self.journal_first_active and journal:
             growing = collections.Counter(o.get("eggId") for _, o in self._egg_tiles(s))

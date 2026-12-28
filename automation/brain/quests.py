@@ -5,11 +5,15 @@ three are finished. A finished quest shows completedAt, a claimed one also
 claimedAt. New quests replace the old ones at midnight UTC, and rewards
 that were not claimed by then are gone. Normal play finishes most quests. The
 only ones the bot works towards are "buy seeds", "buy eggs" and "buy decor", when
-that costs next to nothing compared to the reward.
+that costs next to nothing compared to the reward, "place crystals" from shards
+it holds, and "grow" or "hatch" a named egg it holds.
 """
+
+import datetime
 
 from .common import *  # noqa: F401,F403
 from .milestones import CLAIM_CONFIRM_S, CLAIM_FREE_SLOTS, STACK_MAX
+from .storage import BOARDWALK_TILES
 from .trail import SEASON_INDEX
 
 BONUS = "bonus"
@@ -43,6 +47,14 @@ QUEST_DECOR = {
     "StoneArch": {"rarity": "Uncommon", "price": 4_000_000},
     "StoneBridge": {"rarity": "Uncommon", "price": 5_000_000},
 }
+# Shard -> crystal, in the order they are used (client build 2540). They help
+# the pets a little. The ward shards are left out: they block weather mutations.
+# One of each may run at a time; another shard then only adds time to it.
+QUEST_CRYSTALS = {"XPShard": "XP", "HungerShard": "Hunger", "StrengthShard": "Strength"}
+CRYSTAL_SECONDS = 4 * 3600  # one shard
+CRYSTAL_SECONDS_MAX = 3 * CRYSTAL_SECONDS
+CRYSTAL_RETRY_S = 600  # when a placed crystal did not count
+QUEST_EGG_MARGIN_MS = 3600_000  # between the hatch and midnight UTC
 
 
 class QuestsMixin:
@@ -138,6 +150,80 @@ class QuestsMixin:
                         break
                 else:
                     items.append(({k: v for k, v in entry.items() if k != "initialStock"}, n))
+
+    @staticmethod
+    def _open_goals(s, *kinds) -> List[Tuple[dict, int]]:
+        """(objective, how many are left) of today's unfinished quests."""
+        out = []
+        for q in (s["data"].get("dailyQuests") or {}).get("quests") or []:
+            goal = q.get("objective") or {}
+            left = int(goal.get("target") or 0) - int(q.get("progress") or 0)
+            if goal.get("kind") in kinds and q.get("completedAt") is None and left > 0:
+                out.append((goal, left))
+        return out
+
+    def _quest_egg(self, s, eggs) -> Optional[str]:
+        """The egg a "grow" or "hatch" quest names, if we hold enough and it can
+        hatch before the day ends. Quests without a name finish by themselves."""
+        try:
+            day = datetime.datetime.strptime(s["data"]["dailyQuests"]["dayUTC"], "%Y-%m-%d")
+        except (KeyError, TypeError, ValueError):
+            return None
+        ends = (day.replace(tzinfo=datetime.timezone.utc).timestamp() + 86400) * 1000
+        for goal, left in self._open_goals(s, "growEggs", "hatchEggs"):
+            egg = goal.get("eggId")
+            if egg not in eggs:
+                continue
+            if goal["kind"] == "hatchEggs":
+                left -= sum(1 for _, o in self._egg_tiles(s) if o.get("eggId") == egg)
+                if s["now"] + eco.egg_hatch_seconds(egg) * 1000 + QUEST_EGG_MARGIN_MS > ends:
+                    continue
+            if 0 < left <= min(eggs[egg], self.effective_egg_tiles):
+                return egg
+        return None
+
+    def _quest_crystal(self, s) -> Optional[Tuple[str, int, dict]]:
+        """(shard, boardwalk tile, intent) for a "place crystals" quest."""
+        if not self._open_goals(s, "placeCrystals"):
+            return None
+        garden = s["data"].get("garden") or {}
+        walk = {int(t): o for t, o in (garden.get("boardwalkTileObjects") or {}).items() if o}
+        placed = [o.get("crystalType") for o in list(walk.values()) + list(s["garden"].values()) if o]
+        shards = sorted((k for k in QUEST_CRYSTALS if self._tool_place(s, k)),
+                        key=lambda k: self._tool_place(s, k) != "bag")
+        free = next((t for t in range(BOARDWALK_TILES) if t not in walk), None)
+        if free is not None:
+            for shard in shards:
+                if QUEST_CRYSTALS[shard] not in placed:
+                    return shard, free, {"type": "place"}
+        for shard in shards:
+            for tile, o in walk.items():
+                gain = min(CRYSTAL_SECONDS, int(CRYSTAL_SECONDS_MAX - float(o.get("remainingActiveSeconds") or 0)))
+                if o.get("crystalType") == QUEST_CRYSTALS[shard] and gain > 0:
+                    return shard, tile, {"type": "merge", "mergeGainSeconds": gain}
+        return None
+
+    async def crystal_step(self, s) -> bool:
+        """Places shards on the boardwalk, where they take no planting tile,
+        while a daily quest asks for crystals."""
+        progress = [left for _, left in self._open_goals(s, "placeCrystals")]
+        last = self._crystal_last
+        if last and last[0] == progress and time.time() - last[1] < CRYSTAL_RETRY_S:
+            return False
+        plan = self._quest_crystal(s)
+        if not plan:
+            return False
+        shard, tile, intent = plan
+        if self._tool_place(s, shard) == "shack":
+            return await self._fetch_tool(s, shard)
+        await go_home(self.client, self.gs)
+        await self._select(s, shard)
+        await self.client.send_command({"type": "PlaceCrystal", "tileType": "Boardwalk", "localTileIndex": tile,
+                                        "item": {"itemType": "Tool", "toolId": shard}, "intent": intent})
+        self._crystal_last = (progress, time.time())
+        self._log(f"daily quest: placing a {QUEST_CRYSTALS[shard]} crystal on boardwalk tile {tile}")
+        await asyncio.sleep(random.uniform(1.0, 2.0))
+        return True
 
     def _quest_claim_state(self, s, cid) -> str:
         """"claimed", "open", or "gone" when a new day replaced it."""
