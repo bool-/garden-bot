@@ -6,7 +6,8 @@ claimedAt. New quests replace the old ones at midnight UTC, and rewards
 that were not claimed by then are gone. Normal play finishes most quests. The
 only ones the bot works towards are "buy seeds", "buy eggs" and "buy decor", when
 that costs next to nothing compared to the reward, "place crystals" from shards
-it holds, and "grow" or "hatch" a named egg it holds.
+it holds, "water plants" with cans it holds, and "grow" or "hatch" a named egg it
+holds.
 """
 
 import datetime
@@ -54,6 +55,9 @@ QUEST_CRYSTALS = {"XPShard": "XP", "HungerShard": "Hunger", "StrengthShard": "St
 CRYSTAL_SECONDS = 4 * 3600  # one shard
 CRYSTAL_SECONDS_MAX = 3 * CRYSTAL_SECONDS
 CRYSTAL_RETRY_S = 600  # when a placed crystal did not count
+WATERING_CAN = "WateringCan"
+WATER_MIN_LEFT_MS = 5 * 60_000  # what one can takes off (client build 2540)
+WATER_RETRY_S = 600  # when watered plants did not count
 QUEST_EGG_MARGIN_MS = 3600_000  # between the hatch and midnight UTC
 
 
@@ -224,6 +228,48 @@ class QuestsMixin:
         self._log(f"daily quest: placing a {QUEST_CRYSTALS[shard]} crystal on boardwalk tile {tile}")
         await asyncio.sleep(random.uniform(1.0, 2.0))
         return True
+
+    def _quest_water(self, s) -> List[int]:
+        """Tiles to water for a "water plants" quest, nearest first. A can takes
+        five minutes off the whole plant, ripe crops included, and their waiting
+        timers go by that time, so plants with a ripe crop are left alone."""
+        need = sum(left for _, left in self._open_goals(s, "waterPlants"))
+        if not need or not self._tool_place(s, WATERING_CAN):
+            return []
+        tiles = []
+        for tile, obj in s["garden"].items():
+            slots = [x for x in (obj or {}).get("slots") or [] if x] if (obj or {}).get("objectType") == "plant" else []
+            if slots and all(x.get("endTime", 0) > s["now"] + WATER_MIN_LEFT_MS for x in slots):
+                tiles.append(int(tile))
+        slot_index, here = self.gs.get_user_slot_index(), current_position(self.gs)
+        tiles.sort(key=lambda t: distance(here, tile_to_server(t, slot_index)) if here else t)
+        return tiles[:need]
+
+    async def water_step(self, s) -> bool:
+        """Waters growing plants while a daily quest asks for it."""
+        progress = [left for _, left in self._open_goals(s, "waterPlants")]
+        last = self._water_last
+        if last and last[0] == progress and time.time() - last[1] < WATER_RETRY_S:
+            return False
+        tiles = self._quest_water(s)
+        if not tiles:
+            return False
+        if self._tool_place(s, WATERING_CAN) == "shack":
+            return await self._fetch_tool(s, WATERING_CAN)
+        cans = sum(int(i.get("quantity", 1)) for i in s["items"] if i.get("toolId") == WATERING_CAN)
+        watered = 0
+        for tile in tiles[:cans]:
+            if not await walk_to_tile(self.client, self.gs, tile):
+                break
+            await self._select(s, WATERING_CAN)
+            await self.client.send_command({"type": "WaterPlant", "slot": tile})
+            watered += 1
+            await asyncio.sleep(random.uniform(0.6, 1.3))
+        self._water_last = (progress, time.time())
+        if watered:
+            self._log(f"daily quest: watered {watered} plant(s)")
+            await asyncio.sleep(random.uniform(1.5, 2.5))  # let the quest count them
+        return bool(watered)
 
     def _quest_claim_state(self, s, cid) -> str:
         """"claimed", "open", or "gone" when a new day replaced it."""
