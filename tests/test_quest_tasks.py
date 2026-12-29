@@ -78,3 +78,53 @@ class QuestTasksTest(Base):
         self.assertIsNone(self.choose(self.day(self.HATCH, [egg("UncommonEgg")], hour=23.5)))
         self.assertIsNone(self.choose(self.day(self.HATCH, [egg("UncommonEgg", 2)])))
         self.assertIsNone(self.choose(self.day({"kind": "hatchEggs", "target": 3}, [egg("UncommonEgg")])))
+
+    # ------------------------------------------------------------ watering
+    WATER = {"kind": "waterPlants", "target": 3}
+
+    def plant(self, *hours_left, now_hour=1):
+        now = MIDNIGHT + now_hour * 3600_000
+        return {"objectType": "plant", "species": "Sunflower", "slots": [
+            {"species": "Sunflower", "slotId": i, "startTime": now - 3600_000, "endTime": now + int(h * 3600_000),
+             "mutations": [], "size": 60} for i, h in enumerate(hours_left)]}
+
+    def growing(self, n):
+        return {str(150 + t): self.plant(5) for t in range(n)}
+
+    def water(self, s):
+        before = len(self.brain.client.sent)
+        with mock.patch.object(quests, "walk_to_tile", mock.AsyncMock(return_value=True)), \
+                mock.patch.object(quests, "go_home", mock.AsyncMock()), \
+                mock.patch.object(quests.asyncio, "sleep", mock.AsyncMock()):
+            asyncio.run(self.brain.water_step(s))
+        return [c["slot"] for c in self.brain.client.sent[before:] if c["type"] == "WaterPlant"]
+
+    def test_waters_only_as_many_plants_as_the_quest_needs(self):
+        s = self.day(self.WATER, [tool("WateringCan", 50)], garden=self.growing(6), progress=1)
+        self.assertEqual(len(set(self.water(s))), 2)
+        self.assertEqual(self.water(s), [])  # waits for the quest to count them
+        self.assertIn("WateringCan", self.brain._tools_in_use(s))
+
+    def test_carries_on_when_only_some_plants_counted(self):
+        cans = [tool("WateringCan", 50)]
+        self.water(self.day(self.WATER, cans, garden=self.growing(6)))
+        self.assertEqual(len(self.water(self.day(self.WATER, cans, garden=self.growing(6), progress=2))), 1)
+
+    def test_never_more_plants_than_cans(self):
+        s = self.day(self.WATER, [tool("WateringCan", 2)], garden=self.growing(6))
+        self.assertEqual(len(self.water(s)), 2)
+
+    def test_leaves_ripe_and_nearly_ripe_plants_alone(self):
+        garden = {"150": self.plant(-1), "151": self.plant(-1, 5), "152": self.plant(0.05), "153": self.plant(5)}
+        s = self.day(self.WATER, [tool("WateringCan", 50)], garden=garden)
+        s["garden"] = garden
+        self.assertEqual(self.water(s), [153])
+
+    def test_no_watering_without_a_quest_or_an_unlocked_can(self):
+        cans = [tool("WateringCan", 50)]
+        self.assertEqual(self.water(self.day(self.CRYSTAL, cans, garden=self.growing(6))), [])
+        self.assertEqual(self.water(self.day(self.WATER, cans, garden=self.growing(6), done=True)), [])
+        self.assertEqual(self.water(self.day(self.WATER, garden=self.growing(6))), [])
+        s = self.day(self.WATER, cans, garden=self.growing(6))
+        s["locked"] = {"WateringCan"}
+        self.assertEqual(self.water(s), [])

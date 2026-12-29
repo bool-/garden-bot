@@ -13,6 +13,7 @@ Both kinds of tool may sit in the Tool Shack; they come out when needed.
 """
 
 from .common import *  # noqa: F401,F403
+from .quests import WATERING_CAN
 from .storage import FETCH_CONFIRM_S, MOVE_RETRY_S, SHACK
 
 CLEANSERS = {"Hydro": "HydroCleanser", "Lunar": "LunarCleanser"}
@@ -56,6 +57,8 @@ class ToolboxMixin:
         crystal = self._quest_crystal(s)
         if crystal:
             busy.add(crystal[0])
+        if self._quest_water(s):
+            busy.add(WATERING_CAN)
         # A stack taken out a moment ago is there for a reason.
         return busy | {k for (to, k), t in self._moved_at.items()
                        if to == "inventory" and time.time() - t < FETCH_CONFIRM_S}

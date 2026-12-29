@@ -54,6 +54,7 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
         self._claim_pending = None  # (species, milestone, reward, time sent)
         self._claim_off_until = 0.0
         self._quest_pending = None  # (claim id, what it gives, time sent)
+        self._water_last = None  # (plants the quests still needed, time) of the last watering
         self._crystal_last = None  # (crystals the quests still needed, time) of the last one placed
         self._quest_retry_at = {}  # claim id -> earliest next try
         self._team_joined = {}  # pet id -> time the team step swapped it in
@@ -489,11 +490,12 @@ class Brain(PetsMixin, ShoppingMixin, SellingMixin, GardenMixin, EggsMixin, Jour
                  "hutch_step": "filling the hutch", "silo_step": "storing seeds", "shack_step": "storing tools",
                  "potion_step": "using journal potions", "milestone_step": "claiming journal rewards", "thundercharge_step": "thundercharging crops",
                  "quest_step": "claiming quest rewards", "crystal_step": "placing a quest crystal",
+                 "water_step": "watering for a quest",
                  "cleanse_step": "cleansing crops", "capsule_step": "opening capsules"}
         if await self._handle_requests(s):
             return True
         steps = [self.finish_hatch_errand, self.care_for_pets, self.improve_team_step, self.camera_step, self.journal_step, self.milestone_step,
-                 self.quest_step, self.crystal_step,
+                 self.quest_step, self.crystal_step, self.water_step,
                  self.thundercharge_step,
                  self.potion_step, self.cleanse_step, self.capsule_step,
                  self.shop_if_restocked, self.sell_if_needed, self.hutch_step, self.silo_step, self.shack_step,
