@@ -75,6 +75,11 @@ class QuestBuysTest(Base):
         self.assertEqual(self.buys({"TestEgg": 5}, {"kind": "buyEggs", "target": 2, "minRarity": "Rare"}), {"TestEgg": 2})
         self.assertEqual(self.buys({"TestEgg": 5}, {"kind": "buyEggs", "target": 2, "minRarity": "Legendary"}), {})
 
+    def test_rare_eggs_for_an_item_reward(self):
+        # 2026-12-30: 3 eggs at 10M each, paid with 2 Rare Eggs (and stars, and the bonus).
+        goal, reward = {"kind": "buyEggs", "target": 3, "minRarity": "Rare"}, {"kind": "eggs", "eggId": "RareEgg", "quantity": 2}
+        self.assertEqual(self.buys({"RareEgg": 1, "LegendaryEgg": 1}, goal, reward=reward), {"RareEgg": 1})
+
     def test_other_quests_and_unknown_rarities_are_ignored(self):
         self.assertEqual(self.buys({"Cheap": 5}, {"kind": "plantSeeds", "target": 5}), {})
         self.assertEqual(self.buys({"Cheap": 5}, {"kind": "buySeeds", "target": 5, "minRarity": "Ultra"}), {})
