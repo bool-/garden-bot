@@ -21,7 +21,7 @@ BONUS = "bonus"
 TRAIL_ID = "trail:"  # claim ids of trail steps start with this
 QUEST_RETRY_S = 3600  # after a rejection or an unconfirmed claim
 QUEST_COST_SHARE = 0.1  # of a coin reward: the most a buying quest may cost in all
-QUEST_COST_OTHER = 20_000_000  # the same for dust and item rewards
+QUEST_COST_OTHER = 40_000_000  # the same for dust and item rewards: 3 Rare Eggs cost 30M
 # Quests say "Mythical", the client's tables "Mythic".
 RARITIES = {"Common": 0, "Uncommon": 1, "Rare": 2, "Legendary": 3, "Mythic": 4, "Mythical": 4, "Divine": 5,
             "Celestial": 6}
