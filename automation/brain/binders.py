@@ -61,6 +61,11 @@ class BindersMixin:
         out.sort(key=lambda sp: (source in self._logged_crop_variants(s, sp), sp))
         return out
 
+    def _ring_waiting(self, s, target: str) -> List[str]:
+        """The needed species that are not on a ring yet."""
+        on_ring = {(s["garden"].get(str(t)) or {}).get("species") for t in self._binder_rings(s)}
+        return [sp for sp in self._ring_needs(s, target) if sp not in on_ring]
+
     def _ring_species_wanted(self, s, tile: int) -> bool:
         """The plant on this ring tile still has a charged variant to log."""
         target = self._binder_rings(s).get(tile)
@@ -74,28 +79,29 @@ class BindersMixin:
         target = self._binder_rings(s).get(tile)
         if not target:
             return None
-        rings = self._binder_rings(s)
-        on_ring = {(s["garden"].get(str(t)) or {}).get("species") for t in rings}
-        for sp in self._ring_needs(s, target):
-            if sp not in on_ring:
-                return sp
-        return None
+        waiting = self._ring_waiting(s, target)
+        return waiting[0] if waiting else None
 
     def _ring_dig_candidates(self, s) -> List[int]:
         """Ring tiles holding a plant that can't log anything there."""
         rings = self._binder_rings(s)
+        # A freed tile must get a species that needs it. With all of those on the
+        # ring already, an ordinary plant goes in and is dug up again, for hours.
+        room = {target: len(self._ring_waiting(s, target)) - sum(
+            1 for t, r in rings.items() if r == target and not s["garden"].get(str(t))) for target in set(rings.values())}
         out = []
         for t, target in rings.items():
+            if room[target] <= 0:
+                continue
             obj = s["garden"].get(str(t))
             if not obj or obj.get("objectType") != "plant" or self._protected_plant(obj) \
                     or self._holds_rare(s, obj):
                 continue
             if target not in self._logged_crop_variants(s, obj.get("species")):
                 continue  # still useful here
-            if not self._ring_needs(s, target):
-                continue  # nothing to swap in
             slots = [x for x in obj.get("slots") or [] if x]
             if any(x.get("locked") or eco.has_growth_mutation(x.get("mutations")) for x in slots):
                 continue  # a stamped crop: let it be harvested and sold first
             out.append(t)
+            room[target] -= 1
         return out
