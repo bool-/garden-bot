@@ -101,6 +101,26 @@ class PotionFeedTest(PlanBase):
         garden["9"] = plant("Beet", "Thundercharged")
         self.assertIn(3, [t for t, _, _ in self.brain._harvest_targets(s)])
 
+    def full_ring(self, **tiles):
+        """A Dawnbinder whose ring holds Starweavers, except for these tiles."""
+        s = self.snap({"Corn": UNCHARGED, "Aloe": ALL}, seeds=["Corn", "Aloe"], garden={"0": plant(DAWN)})
+        for t in self.brain._binder_rings(s):
+            s["garden"][str(t)] = plant(tiles.pop(f"t{t}", "Starweaver"))
+        self.assertFalse(tiles)
+        return s
+
+    def test_ring_keeps_a_plant_nothing_can_replace(self):
+        self.assertEqual(self.brain._ring_dig_candidates(self.full_ring(t1="Aloe")), [1])
+        # 2026-12-31: every species that needed charging was on the ring already, so
+        # each freed tile got an ordinary plant and was dug up again, 700 times.
+        self.assertEqual(self.brain._ring_dig_candidates(self.full_ring(t1="Aloe", t20="Corn")), [])
+
+    def test_ring_frees_only_as_many_tiles_as_it_has_species_for(self):
+        s = self.full_ring(t1="Aloe", t20="Aloe")
+        self.assertEqual(len(self.brain._ring_dig_candidates(s)), 1)
+        del s["garden"]["20"]  # an empty tile takes the one species there is
+        self.assertEqual(self.brain._ring_dig_candidates(s), [])
+
     def test_ring_lets_go_of_a_crop_it_cannot_charge(self):
         for muts, held in (([], True), (["Dawnlit"], True), (["Ambershine"], False)):
             s = self.snap({"Corn": UNCHARGED, DAWN: ALL}, pets=[], garden={"0": plant(DAWN), "1": plant("Corn", *muts)})
