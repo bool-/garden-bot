@@ -112,6 +112,9 @@ class ShoppingMixin:
                 # or hatches them, so don't buy more.
                 if kind == "Seed" and (key in s["locked"] or key in self.never_plant):
                     continue
+                # The seed we saved up for is a one-off: never buy a second one.
+                if kind == "Seed" and key == self.save_for_seed and key != goal:
+                    continue
                 if kind == "Egg" and (key in s["locked"] or key in self.never_hatch):
                     continue
                 # Journal-first only grows eggs that can still log something,
@@ -151,11 +154,14 @@ class ShoppingMixin:
                 if kind == "Seed" and key == goal:
                     left = min(left, 1)
                     coins, set_aside = coins + set_aside, 0
-                elif kind == "Seed" and price >= BIG_SEED_PRICE and floor:
-                    keep = floor
+                elif kind == "Seed" and price >= BIG_SEED_PRICE:
                     if key in EARNS_WHILE_SAVING:
                         # Once the goal's price is banked it stays banked.
                         keep = goal_price if coins >= goal_price else 0
+                    else:
+                        # With nothing to save for, a copy of a seed we already
+                        # logged still leaves the coin reserve alone.
+                        keep = floor if self._logs_new_species(s, key) else max(floor, self.egg_coin_reserve)
                     left = min(left, max(0, int((coins - keep) // price)))
                     if left <= 0:
                         continue
