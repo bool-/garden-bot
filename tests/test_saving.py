@@ -12,9 +12,9 @@ class SavingTest(Base):
         self.addCleanup(eco.STALLS.update, dict(eco.STALLS))
         eco.STALLS.setdefault("weather", eco.STALLS["seed"])
 
-    def bought(self, coins, *stock, garden=None, seeds=(), brain=None):
+    def bought(self, coins, *stock, garden=None, seeds=(), brain=None, logged=None):
         shop = {"amber": {"restockId": "r", "inventory": list(stock)}}
-        s = self.snap({}, coins=int(coins * BILLION), shops=shop, garden=garden, seeds=seeds)
+        s = self.snap(logged or {}, coins=int(coins * BILLION), shops=shop, garden=garden, seeds=seeds)
         # Every pet has an entry: eggs only add variants here.
         s["data"]["journal"]["pets"] = {p: {"variantsLogged": [{"variant": "Normal"}]} for p in eco.PETS}
         got = (brain or self.brain)._shopping_list(s).get("amber", [])
@@ -38,6 +38,19 @@ class SavingTest(Base):
     def test_saving_ends_when_the_seed_is_held_or_growing(self):
         self.assertEqual(self.bought(30, self.EGG, seeds=[MOON]), {"AmberEgg": 5})
         self.assertEqual(self.bought(30, self.EGG, garden={"3": plant(MOON)}), {"AmberEgg": 5})
+
+    def test_a_second_goal_seed_is_never_bought(self):
+        for have in ({"seeds": [MOON]}, {"garden": {"3": plant(MOON)}}):
+            self.assertEqual(self.bought(200, self.SEED, **have), {})
+
+    def test_more_big_seeds_leave_the_coin_reserve_alone(self):
+        have = {"garden": {"3": plant(MOON)}}
+        logged = {"DawnCelestial": ["Normal"], "Starweaver": ["Normal"]}
+        self.assertEqual(self.bought(29, self.DAWN, logged=logged, **have), {})
+        self.assertEqual(self.bought(31, self.DAWN, logged=logged, **have), {"DawnCelestial": 1})
+        self.assertEqual(self.bought(29, self.DAWN, **have), {"DawnCelestial": 1})  # never logged
+        star = {"itemType": "Seed", "species": "Starweaver", "initialStock": 1}
+        self.assertEqual(self.bought(5, star, logged=logged, **have), {"Starweaver": 1})  # pays itself back
 
     def test_unknown_goal_changes_nothing(self):
         self.assertEqual(self.bought(30, self.EGG, brain=self.make(save_for_seed="Nope", egg_stock_days=0)), {"AmberEgg": 5})
